@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MOSAIC</title>
+<meta name="theme-color" content="#f6f4f0">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="gate" hidden>
+  <form id="login">
+    <h1>MOSAIC</h1>
+    <p id="gateMsg"></p>
+    <input id="email" type="email" placeholder="이메일" autocomplete="username" required>
+    <input id="password" type="password" placeholder="비밀번호" autocomplete="current-password" required>
+    <button class="primary">로그인</button>
+  </form>
+</section>
+
+<div id="app" hidden>
+  <header>
+    <div class="bar">
+      <h1>MOSAIC</h1>
+      <input id="search" type="search" placeholder="제목 검색" aria-label="제목 검색">
+      <button id="addBtn" class="primary">＋ 추가</button>
+      <button id="menuBtn" aria-label="메뉴">⋯</button>
+    </div>
+    <nav id="folders"></nav>
+  </header>
+  <p id="offline" hidden>오프라인입니다. 자료 조회와 추가는 연결된 뒤에 할 수 있어요.</p>
+  <main id="grid"></main>
+  <p id="empty" hidden>아직 자료가 없어요.<br>＋ 추가를 누르거나, 이미지를 끌어다 놓거나, 붙여넣기(Ctrl+V) 하세요.</p>
+  <div id="sentinel"></div>
+</div>
+
+<aside id="queue" hidden></aside>
+<div id="toast" role="status" hidden></div>
+
+<dialog id="addDlg">
+  <form method="dialog">
+    <h2>추가</h2>
+    <label class="drop">사진 선택<input id="files" type="file" accept="image/*" multiple></label>
+    <div class="row">
+      <input id="url" type="url" placeholder="이미지 또는 웹사이트 주소">
+      <button type="button" id="urlBtn">담기</button>
+    </div>
+    <button>닫기</button>
+  </form>
+</dialog>
+
+<dialog id="viewDlg">
+  <div id="viewMedia"></div>
+  <div class="meta">
+    <input id="vTitle" placeholder="제목" maxlength="200" aria-label="제목">
+    <select id="vFolder" aria-label="폴더"></select>
+    <div class="row">
+      <a id="vSource" target="_blank" rel="noopener noreferrer">출처 열기</a>
+      <button id="vDownload">원본 저장</button>
+      <button id="vDelete" class="danger">삭제</button>
+      <button id="vClose">닫기</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="menuDlg">
+  <form method="dialog">
+    <button type="button" id="newFolder">새 폴더</button>
+    <button type="button" id="renameFolder">현재 폴더 이름 바꾸기</button>
+    <button type="button" id="deleteFolder">현재 폴더 삭제 (자료는 남음)</button>
+    <button type="button" id="backup">전체 백업 내려받기</button>
+    <button type="button" id="logout">로그아웃</button>
+    <button>닫기</button>
+  </form>
+</dialog>
+
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
