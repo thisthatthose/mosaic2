@@ -1,22 +1,16 @@
 {
   "name": "MOSAIC",
   "short_name": "MOSAIC",
-  "description": "심플한 시각 북마크 & 무드보드 PWA",
-  "start_url": "./index.html",
+  "description": "Editorial & Minimal cloud archive",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f6f6f5",
-  "theme_color": "#141414",
+  "background_color": "#F7F7F5",
+  "theme_color": "#F7F7F5",
   "icons": [
     {
-      "src": "./icons/icon-192.svg",
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='40' fill='%2318181B'/><rect x='36' y='36' width='54' height='74' rx='8' fill='%23F7F7F5'/><rect x='102' y='36' width='54' height='46' rx='8' fill='%23A1A1AA'/><rect x='102' y='94' width='54' height='62' rx='8' fill='%23F7F7F5'/><rect x='36' y='122' width='54' height='34' rx='8' fill='%2371717A'/></svg>",
       "sizes": "192x192",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "./icons/icon-512.svg",
-      "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "any"
     }
