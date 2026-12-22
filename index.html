@@ -1,83 +1,152 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>MOSAIC</title>
-<meta name="theme-color" content="#f6f4f0">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icon-192.png">
-<link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#F7F7F5" />
+  <title>MOSAIC</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
-<section id="gate" hidden>
-  <form id="login">
-    <h1>MOSAIC</h1>
-    <p id="gateMsg"></p>
-    <input id="email" type="email" placeholder="이메일" autocomplete="username" required>
-    <input id="password" type="password" placeholder="비밀번호" autocomplete="current-password" required>
-    <button class="primary">로그인</button>
-  </form>
-</section>
+  <!-- Auth -->
+  <section id="authView" class="auth-wrap hidden">
+    <div class="auth-card">
+      <div class="auth-brand">MOSAIC</div>
+      <p class="auth-sub">Personal visual &amp; reference archive</p>
 
-<div id="app" hidden>
-  <header>
-    <div class="bar">
-      <h1>MOSAIC</h1>
-      <input id="search" type="search" placeholder="제목 검색" aria-label="제목 검색">
-      <button id="addBtn" class="primary">＋ 추가</button>
-      <button id="menuBtn" aria-label="메뉴">⋯</button>
+      <details id="configDetails" class="config-box">
+        <summary>클라우드 연결 설정 (최초 1회)</summary>
+        <input id="cfgUrl" type="url" placeholder="Project URL (https://xxxx.supabase.co)" autocomplete="off" />
+        <input id="cfgKey" type="text" placeholder="anon public key" autocomplete="off" />
+        <button id="btnSaveConfig" class="btn-secondary" type="button">연결 저장</button>
+      </details>
+
+      <form id="loginForm" class="auth-form">
+        <input id="authEmail" type="email" placeholder="이메일" required autocomplete="email" />
+        <input id="authPassword" type="password" placeholder="비밀번호" required autocomplete="current-password" />
+        <button type="submit" class="btn-primary">로그인</button>
+        <button type="button" id="btnSignUp" class="btn-ghost">계정 생성</button>
+      </form>
+      <p id="authMsg" class="status-msg"></p>
     </div>
-    <nav id="folders"></nav>
-  </header>
-  <p id="offline" hidden>오프라인입니다. 자료 조회와 추가는 연결된 뒤에 할 수 있어요.</p>
-  <main id="grid"></main>
-  <p id="empty" hidden>아직 자료가 없어요.<br>＋ 추가를 누르거나, 이미지를 끌어다 놓거나, 붙여넣기(Ctrl+V) 하세요.</p>
-  <div id="sentinel"></div>
-</div>
+  </section>
 
-<aside id="queue" hidden></aside>
-<div id="toast" role="status" hidden></div>
+  <!-- App -->
+  <div id="appView" class="hidden">
+    <header class="floating-header-wrap">
+      <div class="floating-bar">
+        <div class="bar-left">
+          <button id="btnHome" class="brand-btn" type="button">MOSAIC</button>
+          <div id="folderTabs" class="folder-pills" role="tablist" aria-label="폴더"></div>
+          <button id="btnNewFolder" class="pill-add" type="button" title="새 폴더">+ 폴더</button>
+        </div>
 
-<dialog id="addDlg">
-  <form method="dialog">
-    <h2>추가</h2>
-    <label class="drop">사진 선택<input id="files" type="file" accept="image/*" multiple></label>
-    <div class="row">
-      <input id="url" type="url" placeholder="이미지 또는 웹사이트 주소">
-      <button type="button" id="urlBtn">담기</button>
-    </div>
-    <button>닫기</button>
-  </form>
-</dialog>
+        <div class="bar-right">
+          <div class="search-box">
+            <input id="searchInput" type="search" placeholder="검색" aria-label="검색" />
+          </div>
 
-<dialog id="viewDlg">
-  <div id="viewMedia"></div>
-  <div class="meta">
-    <input id="vTitle" placeholder="제목" maxlength="200" aria-label="제목">
-    <select id="vFolder" aria-label="폴더"></select>
-    <div class="row">
-      <a id="vSource" target="_blank" rel="noopener noreferrer">출처 열기</a>
-      <button id="vDownload">원본 저장</button>
-      <button id="vDelete" class="danger">삭제</button>
-      <button id="vClose">닫기</button>
+          <div class="add-wrap">
+            <button id="btnAddMenu" class="btn-primary" type="button">+ 추가</button>
+            <div id="addPopover" class="popover hidden" role="menu">
+              <label class="pop-item" for="fileInput">
+                <span>이미지 파일 업로드</span>
+                <small>다중 선택 · 드래그</small>
+              </label>
+              <button id="popOpenUrl" class="pop-item" type="button">
+                <span>링크 / 이미지 URL 저장</span>
+                <small>자동 감지 · 폴백 지원</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="more-wrap">
+            <button id="btnMoreMenu" class="icon-btn" type="button" title="메뉴" aria-label="메뉴">⋯</button>
+            <div id="morePopover" class="popover right hidden" role="menu">
+              <button id="menuRenameFolder" class="pop-item" type="button">현재 폴더 이름 변경</button>
+              <button id="menuDeleteFolder" class="pop-item danger" type="button">현재 폴더 삭제</button>
+              <div class="pop-divider"></div>
+              <button id="menuLogout" class="pop-item" type="button">로그아웃</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <input id="fileInput" type="file" accept="image/*" multiple hidden />
+
+    <main id="dropZone" class="stage">
+      <div id="dropOverlay" class="drop-overlay hidden">놓아서 MOSAIC에 바로 저장</div>
+      <div id="masonryGrid" class="masonry"></div>
+      <div id="sentinel" class="sentinel"></div>
+      <div id="emptyState" class="empty-state hidden">
+        <p>아직 보관된 자료가 없습니다.</p>
+        <div class="empty-actions">
+          <label for="fileInput" class="btn-primary">이미지 업로드</label>
+          <button id="emptyUrlBtn" type="button" class="btn-secondary">URL 추가</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Mobile Floating Controls -->
+    <div class="mobile-fab-wrap">
+      <button id="mFolderBtn" class="m-chip" type="button">전체 ▾</button>
+      <label for="fileInput" class="m-fab" title="이미지 추가">+</label>
+      <button id="mUrlBtn" class="m-chip" type="button">URL</button>
     </div>
   </div>
-</dialog>
 
-<dialog id="menuDlg">
-  <form method="dialog">
-    <button type="button" id="newFolder">새 폴더</button>
-    <button type="button" id="renameFolder">현재 폴더 이름 바꾸기</button>
-    <button type="button" id="deleteFolder">현재 폴더 삭제 (자료는 남음)</button>
-    <button type="button" id="backup">전체 백업 내려받기</button>
-    <button type="button" id="logout">로그아웃</button>
-    <button>닫기</button>
-  </form>
-</dialog>
+  <!-- URL Modal -->
+  <div id="urlModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>URL로 추가</h3>
+        <button id="btnCloseUrlModal" class="icon-btn" type="button">✕</button>
+      </div>
+      <p class="muted">이미지 직접 주소는 자동 저장되고, 웹페이지/인스타 링크는 차단 시 링크 카드로 안전하게 보관됩니다.</p>
+      <input id="modalUrlInput" type="url" placeholder="https://..." />
+      <input id="modalUrlTitle" type="text" placeholder="메모 또는 제목 (선택)" />
+      <div id="urlStatusBox" class="alert-box hidden"></div>
+      <div class="modal-actions">
+        <button id="btnSaveUrlAsLink" class="btn-secondary hidden" type="button">링크 카드로 보관</button>
+        <label for="fileInput" id="btnFallbackFile" class="btn-secondary hidden">이미지 직접 업로드</label>
+        <button id="btnSubmitUrl" class="btn-primary" type="button">가져오기</button>
+      </div>
+    </div>
+  </div>
 
-<script src="config.js"></script>
-<script type="module" src="app.js"></script>
+  <!-- Detail Modal -->
+  <div id="detailModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="detail-sheet">
+      <button id="btnCloseDetail" class="detail-close" type="button" aria-label="닫기">✕</button>
+      <div id="detailMedia" class="detail-media"></div>
+      <aside class="detail-panel">
+        <div class="field">
+          <label>제목</label>
+          <input id="detailTitle" type="text" placeholder="제목 없음 (자동 저장)" />
+        </div>
+        <div class="field">
+          <label>폴더</label>
+          <select id="detailFolder"></select>
+        </div>
+        <div class="field">
+          <label>원본 링크</label>
+          <input id="detailSourceUrl" type="url" placeholder="https://... (자동 저장)" />
+          <a id="detailOpenLink" href="#" target="_blank" rel="noopener noreferrer" class="open-link hidden">원본 링크 열기 ↗</a>
+        </div>
+        <div id="detailMeta" class="meta-line"></div>
+        <div class="detail-footer">
+          <button id="btnDeleteItem" class="btn-danger" type="button">삭제</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="app.js"></script>
 </body>
 </html>
