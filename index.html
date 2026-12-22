@@ -41,6 +41,7 @@
       backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border);
       padding: 12px 24px;
+      overflow: visible;
     }
     .topbar {
       max-width: 1440px;
@@ -90,7 +91,36 @@
     .pill-btn.active { background: var(--accent); color: var(--accent-text); }
     .pill-btn.add-folder { color: var(--text-muted); border: 1px dashed var(--border); }
 
-    .actions { display: flex; align-items: center; gap: 10px; }
+    .actions { display: flex; align-items: center; gap: 10px; position: relative; overflow: visible; }
+    .add-wrap { position: relative; }
+    .add-menu {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      min-width: 210px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: var(--shadow-md);
+      padding: 6px;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 80;
+    }
+    .add-menu.open { display: flex; }
+    .add-menu button {
+      border: none;
+      background: transparent;
+      color: var(--text);
+      text-align: left;
+      font-size: 13px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .add-menu button:hover { background: var(--bg); }
     .search-box input {
       width: 210px;
       border: 1px solid var(--border);
@@ -200,7 +230,16 @@
       background: rgba(255,255,255,0.14);
       color: #e2e2df;
     }
-    .fallback-title { font-size: 13px; word-break: break-all; color: #fff; }
+    .fallback-title {
+      font-size: 13px;
+      color: #fff;
+      display: -webkit-box;
+      -webkit-line-clamp: 4;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     .fallback-domain { font-size: 11px; color: #9e9e99; }
     .fallback-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
     .fallback-btn {
@@ -356,7 +395,14 @@
         <div class="search-box">
           <input type="text" id="searchInput" placeholder="검색 (제목, 태그, 도메인)" />
         </div>
-        <button class="btn-primary" id="openAddBtn">+ 추가</button>
+        <div class="add-wrap">
+          <button class="btn-primary" id="openAddBtn" type="button">+ 추가</button>
+          <div class="add-menu" id="addMenu" role="menu">
+            <button type="button" id="menuAddUrl">링크 / 이미지 URL 저장</button>
+            <button type="button" id="menuUploadFile">이미지 파일 업로드</button>
+          </div>
+        </div>
+        <input type="file" id="imageFileInput" accept="image/*" style="display:none" />
         <button class="btn-icon" id="refreshBtn" title="Supabase 새로고침">↻</button>
         <button class="btn-icon" id="exportBtn" title="백업 내보내기 (JSON)">⤓</button>
         <button class="btn-icon" id="importBtn" title="백업 불러오기 (JSON)">⤒</button>
@@ -898,7 +944,72 @@
       itemModal.classList.add("open");
     }
 
-    document.getElementById("openAddBtn").onclick = openAddModal;
+    const addMenu = document.getElementById("addMenu");
+    const openAddBtn = document.getElementById("openAddBtn");
+    const imageFileInput = document.getElementById("imageFileInput");
+
+    function positionAddMenu() {
+      addMenu.style.left = "auto";
+      addMenu.style.right = "0px";
+      const rect = addMenu.getBoundingClientRect();
+      if (rect.right > window.innerWidth - 12) {
+        addMenu.style.right = "0px";
+      }
+      if (rect.left < 12) {
+        addMenu.style.right = "auto";
+        addMenu.style.left = "0px";
+      }
+    }
+
+    openAddBtn.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = !addMenu.classList.contains("open");
+      addMenu.classList.toggle("open", willOpen);
+      if (willOpen) positionAddMenu();
+    };
+    document.getElementById("menuAddUrl").onclick = () => {
+      addMenu.classList.remove("open");
+      openAddModal();
+    };
+    document.getElementById("menuUploadFile").onclick = () => {
+      addMenu.classList.remove("open");
+      imageFileInput.click();
+    };
+    document.addEventListener("click", (e) => {
+      if (!addMenu.contains(e.target) && e.target !== openAddBtn) {
+        addMenu.classList.remove("open");
+      }
+    });
+    window.addEventListener("resize", () => {
+      if (addMenu.classList.contains("open")) positionAddMenu();
+    });
+
+    imageFileInput.onchange = async (e) => {
+      const file = e.target.files?.[0];
+      imageFileInput.value = "";
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (ev) => {
+        const uploadedUrl = await uploadClipboardToStorage(file);
+        const finalImage = uploadedUrl || ev.target.result;
+        const folder = activeFolder !== "전체" ? activeFolder : (state.folders[0] || "TUCSON");
+        const newItem = {
+          id: "file-" + Date.now(),
+          url: "",
+          imageUrl: finalImage,
+          title: file.name.replace(/\.[^.]+$/, ""),
+          folder,
+          tags: activeTag ? [activeTag] : [],
+          createdAt: Date.now()
+        };
+        state.items.unshift(newItem);
+        saveLocal();
+        await upsertItemSupabase(newItem);
+        render();
+        showToast(uploadedUrl ? "Storage에 업로드했습니다." : "이미지를 추가했습니다.");
+      };
+      reader.readAsDataURL(file);
+    };
     document.getElementById("closeModalBtn").onclick = () => itemModal.classList.remove("open");
     itemModal.onclick = (e) => { if (e.target === itemModal) itemModal.classList.remove("open"); };
 
