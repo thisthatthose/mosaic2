@@ -1,6 +1,6 @@
 (() => {
   const PAGE_SIZE = 28;
-  const BUCKET = 'mosaic-assets';
+  const BUCKET = 'mosaic';
   const LS_URL = 'mosaic_supabase_url';
   const LS_KEY = 'mosaic_supabase_key';
 
@@ -168,6 +168,7 @@
     const name = prompt('새 폴더 이름');
     if (!name?.trim()) return;
     const { data, error } = await sb.from('folders').insert({ user_id: user.id, name: name.trim() }).select().single();
+    if (error) toast(`저장 실패: ${error.message}`);
     if (!error && data) {
       folders.push(data);
       await selectFolder(data.id);
@@ -282,12 +283,12 @@
     card.className = 'card';
     card.dataset.id = item.id;
 
-    if (item.item_type === 'image') {
+    if (item.kind === 'image') {
       const img = document.createElement('img');
       if (item.width && item.height) img.style.aspectRatio = `${item.width} / ${item.height}`;
       img.loading = 'lazy';
       img.alt = item.title || '';
-      img.src = item._localUrl || await getSignedUrl(item.thumb_path || item.storage_path);
+      img.src = item._localUrl || await getSignedUrl(item.thumb_path || item.path);
       card.appendChild(img);
 
       if (!item._temp) {
@@ -406,7 +407,7 @@
     const { w, h, url } = await getImageDimensions(file);
     let card = existingCard;
     if (!card) {
-      card = await appendCard({ id: `tmp-${Math.random()}`, item_type: 'image', width: w, height: h, _localUrl: url, _temp: true }, true);
+      card = await appendCard({ id: `tmp-${Math.random()}`, kind: 'image', width: w, height: h, _localUrl: url, _temp: true }, true);
     }
     const status = document.createElement('span');
     status.className = 'card-status';
@@ -415,7 +416,7 @@
 
     try {
       const hash = await sha256(file);
-      const { data: dup } = await sb.from('items').select('id').eq('user_id', user.id).eq('file_hash', hash).maybeSingle();
+      const { data: dup } = await sb.from('items').select('id').eq('user_id', user.id).eq('hash', hash).maybeSingle();
       if (dup) {
         status.textContent = '중복 생략';
         toast('이미 보관된 이미지입니다.');
@@ -440,14 +441,15 @@
       const { data: inserted, error: dbErr } = await sb.from('items').insert({
         user_id: user.id,
         folder_id: activeFolderId,
-        item_type: 'image',
+        kind: 'image',
         title: customTitle || file.name.replace(/\.[^.]+$/, ''),
         source_url: sourceUrl,
-        storage_path: origPath,
+        path: origPath,
         thumb_path: savedThumb,
-        file_hash: hash,
+        hash: hash,
         width: w || null,
-        height: h || null
+        height: h || null,
+        bytes: file.size
       }).select().single();
       if (dbErr) throw dbErr;
 
@@ -455,7 +457,9 @@
       items.unshift(inserted);
       await appendCard(inserted, true);
       toast('저장됨');
-    } catch {
+    } catch (err) {
+      console.error(err);
+      toast(`저장 실패: ${err.message || err}`);
       status.textContent = '재시도';
       status.classList.add('retry');
       status.onclick = (e) => {
@@ -535,10 +539,12 @@
     const { data, error } = await sb.from('items').insert({
       user_id: user.id,
       folder_id: activeFolderId,
-      item_type: 'link',
-      title,
+      kind: 'link',
+      title: title || pendingUrl,
+      hash: await sha256(new Blob([pendingUrl])),
       source_url: pendingUrl
     }).select().single();
+    if (error) toast(`저장 실패: ${error.message}`);
     if (!error && data) {
       items.unshift(data);
       await appendCard(data, true);
@@ -553,9 +559,9 @@
     activeDetailItem = item;
     const media = $('detailMedia');
     media.innerHTML = '';
-    if (item.item_type === 'image') {
+    if (item.kind === 'image') {
       const img = document.createElement('img');
-      img.src = await getSignedUrl(item.storage_path);
+      img.src = await getSignedUrl(item.path);
       media.appendChild(img);
     } else {
       const meta = parseLinkMeta(item.source_url || '');
@@ -573,7 +579,7 @@
     const openA = $('detailOpenLink');
     if (item.source_url) { openA.href = item.source_url; openA.classList.remove('hidden'); }
     else openA.classList.add('hidden');
-    $('detailMeta').textContent = item.width && item.height ? `${item.width} × ${item.height} px` : item.item_type.toUpperCase();
+    $('detailMeta').textContent = item.width && item.height ? `${item.width} × ${item.height} px` : item.kind.toUpperCase();
     $('detailModal').classList.remove('hidden');
   }
 
@@ -611,9 +617,9 @@
     if (!activeDetailItem || !confirm('삭제할까요?')) return;
     const target = activeDetailItem;
     await sb.from('items').delete().eq('id', target.id);
-    if (target.storage_path) {
-      const paths = [target.storage_path];
-      if (target.thumb_path && target.thumb_path !== target.storage_path) paths.push(target.thumb_path);
+    if (target.path) {
+      const paths = [target.path];
+      if (target.thumb_path && target.thumb_path !== target.path) paths.push(target.thumb_path);
       await sb.storage.from(BUCKET).remove(paths);
     }
     document.querySelector(`.card[data-id="${target.id}"]`)?.remove();
