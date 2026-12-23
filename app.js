@@ -117,7 +117,7 @@
       if (e.button !== 0 || e.target.closest('.overlay-chip')) return;
       x = e.clientX;
       y = e.clientY;
-      timer = setTimeout(() => { fired = true; action(); }, 1000);
+      timer = setTimeout(() => { fired = true; action(); }, 650);
     });
     el.addEventListener('pointermove', (e) => {
       if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel();
