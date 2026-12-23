@@ -474,3 +474,74 @@ button, label.btn-primary, label.btn-secondary {
 .trash-title { flex: 1; min-width: 0; font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag-suggestion.removing { background: var(--danger); border-color: var(--danger); color: #fff; text-decoration: line-through; }
 #bulkTags { max-height: 30dvh; overflow-y: auto; }
+
+/* --- Updated Header & Smart Popovers --- */
+.floating-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.nav-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.bar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.pop-anchor {
+  position: relative;
+}
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.search-box input {
+  padding-right: 34px;
+}
+.search-tag-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #52525B;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.search-tag-btn:hover {
+  background: rgba(24, 24, 27, 0.08);
+  color: #18181B;
+}
+.popover {
+  max-height: 60vh;
+  overflow-y: auto;
+  min-width: 180px;
+}
+.popover.align-left {
+  left: 0 !important;
+  right: auto !important;
+}
+.popover.align-right {
+  right: 0 !important;
+  left: auto !important;
+}

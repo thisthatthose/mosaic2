@@ -83,22 +83,56 @@
   }
   $('menuLogout').addEventListener('click', logout);
 
-  // Popovers
+  // Popovers (smart left/right alignment based on viewport position)
+  const ALL_POPOVERS = ['folderPopover', 'tagPopover', 'addPopover', 'morePopover'];
   function closePopovers() {
-    $('addPopover').classList.add('hidden');
-    $('morePopover').classList.add('hidden');
+    ALL_POPOVERS.forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.add('hidden');
+    });
   }
+  function positionPopover(triggerEl, popEl) {
+    if (!triggerEl || !popEl) return;
+    popEl.classList.remove('align-left', 'align-right');
+    const r = triggerEl.getBoundingClientRect();
+    const center = r.left + r.width / 2;
+    if (center > window.innerWidth / 2) {
+      popEl.classList.add('align-right');
+    } else {
+      popEl.classList.add('align-left');
+    }
+  }
+  function togglePopover(triggerEl, popId) {
+    const popEl = $(popId);
+    if (!popEl) return;
+    const willOpen = popEl.classList.contains('hidden');
+    closePopovers();
+    if (willOpen) {
+      positionPopover(triggerEl, popEl);
+      popEl.classList.remove('hidden');
+    }
+  }
+  $('navClassified').addEventListener('click', (e) => {
+    e.stopPropagation();
+    renderFolderPopover();
+    togglePopover($('navClassified'), 'folderPopover');
+  });
+  $('btnTagMenu').addEventListener('click', (e) => {
+    e.stopPropagation();
+    renderTagPopover();
+    togglePopover($('btnTagMenu'), 'tagPopover');
+  });
   $('btnAddMenu').addEventListener('click', (e) => {
     e.stopPropagation();
-    const open = $('addPopover').classList.contains('hidden');
-    closePopovers();
-    if (open) $('addPopover').classList.remove('hidden');
+    togglePopover($('btnAddMenu'), 'addPopover');
   });
   $('btnMoreMenu').addEventListener('click', (e) => {
     e.stopPropagation();
-    const open = $('morePopover').classList.contains('hidden');
-    closePopovers();
-    if (open) $('morePopover').classList.remove('hidden');
+    togglePopover($('btnMoreMenu'), 'morePopover');
+  });
+  ALL_POPOVERS.forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('click', (e) => e.stopPropagation());
   });
   document.addEventListener('click', closePopovers);
 
@@ -117,7 +151,7 @@
       if (e.button !== 0 || e.target.closest('.overlay-chip')) return;
       x = e.clientX;
       y = e.clientY;
-      timer = setTimeout(() => { fired = true; action(); }, 650);
+      timer = setTimeout(() => { fired = true; action(); }, 700);
     });
     el.addEventListener('pointermove', (e) => {
       if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel();
@@ -250,27 +284,97 @@
     renderFolderTabs();
   }
 
-  function renderFolderTabs() {
-    const nav = $('folderTabs');
-    nav.innerHTML = '';
-    const allBtn = document.createElement('button');
-    allBtn.className = 'folder-pill' + (activeFolderId === null ? ' active' : '');
-    allBtn.textContent = '전체';
-    allBtn.onclick = () => selectFolder(null);
-    nav.appendChild(allBtn);
-
+  function renderFolderPopover() {
+    const pop = $('folderPopover');
+    if (!pop) return;
+    pop.innerHTML = '';
+    if (!folders.length) {
+      const empty = document.createElement('div');
+      empty.className = 'pop-item';
+      empty.style.opacity = '0.6';
+      empty.textContent = '생성된 폴더가 없습니다';
+      pop.appendChild(empty);
+      return;
+    }
     folders.forEach((f) => {
       const b = document.createElement('button');
-      b.className = 'folder-pill' + (activeFolderId === f.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'pop-item' + (activeFolderId === f.id ? ' active' : '');
       b.textContent = f.name;
-      b.onclick = () => selectFolder(f.id);
-      onLongPress(b, () => openFolderSheet(f.id));
-      nav.appendChild(b);
+      b.onclick = () => { closePopovers(); selectFolder(f.id); };
+      onLongPress(b, () => { closePopovers(); openFolderSheet(f.id); });
+      pop.appendChild(b);
     });
-
-    const cur = folders.find((f) => f.id === activeFolderId);
-    $('mFolderBtn').textContent = (cur ? cur.name : '전체') + ' ▾';
   }
+
+  function renderTagPopover() {
+    const pop = $('tagPopover');
+    if (!pop) return;
+    pop.innerHTML = '';
+    const tagSet = new Set();
+    if (typeof items !== 'undefined' && Array.isArray(items)) {
+      items.forEach((it) => {
+        if (Array.isArray(it.tags)) it.tags.forEach((t) => { if (t) tagSet.add(t); });
+      });
+    }
+    if (typeof allTags !== 'undefined' && Array.isArray(allTags)) {
+      allTags.forEach((t) => { if (t) tagSet.add(t); });
+    }
+    const sorted = [...tagSet].sort((a, b) => a.localeCompare(b, 'ko'));
+    if (!sorted.length) {
+      const empty = document.createElement('div');
+      empty.className = 'pop-item';
+      empty.style.opacity = '0.6';
+      empty.textContent = '저장된 태그가 없습니다';
+      pop.appendChild(empty);
+      return;
+    }
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'pop-item';
+    clearBtn.textContent = '태그 필터 해제';
+    clearBtn.onclick = () => {
+      $('searchInput').value = '';
+      $('searchInput').dispatchEvent(new Event('input', { bubbles: true }));
+      closePopovers();
+    };
+    pop.appendChild(clearBtn);
+    sorted.forEach((tag) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pop-item';
+      b.textContent = '#' + tag;
+      b.onclick = () => {
+        $('searchInput').value = tag;
+        $('searchInput').dispatchEvent(new Event('input', { bubbles: true }));
+        closePopovers();
+      };
+      pop.appendChild(b);
+    });
+  }
+
+  function renderFolderTabs() {
+    const isAll = activeFolderId === null;
+    const isUnsorted = activeFolderId === '__unsorted__';
+    const cur = folders.find((f) => f.id === activeFolderId);
+
+    const navAll = $('navAll');
+    const navCls = $('navClassified');
+    const navUns = $('navUnsorted');
+    if (navAll) navAll.classList.toggle('active', isAll);
+    if (navUns) navUns.classList.toggle('active', isUnsorted);
+    if (navCls) {
+      navCls.classList.toggle('active', Boolean(cur));
+      navCls.textContent = (cur ? cur.name : '분류') + ' ▾';
+    }
+    renderFolderPopover();
+
+    const mLabel = isUnsorted ? '미분류' : (cur ? cur.name : '전체');
+    $('mFolderBtn').textContent = mLabel + ' ▾';
+  }
+
+  if ($('navAll')) $('navAll').addEventListener('click', () => selectFolder(null));
+  if ($('navUnsorted')) $('navUnsorted').addEventListener('click', () => selectFolder('__unsorted__'));
 
   async function selectFolder(id) {
     activeFolderId = id;
@@ -299,6 +403,7 @@
   onLongPress($('mFolderBtn'), () => openFolderSheet(activeFolderId));
 
   $('btnNewFolder').addEventListener('click', async () => {
+    closePopovers();
     const name = prompt('새 폴더 이름');
     if (!name?.trim()) return;
     const { data, error } = await sb.from('folders').insert({ user_id: user.id, name: name.trim() }).select().single();
@@ -389,7 +494,7 @@
     const rows = [];
     for (let from = 0; ; from += 1000) {
       let q = sb.from('items').select('*').order('created_at', { ascending: false }).range(from, from + 999);
-      if (folder) q = q.eq('folder_id', folder);
+      if (folder === '__unsorted__') q = q.is('folder_id', null); else if (folder) q = q.eq('folder_id', folder);
       const data = must(await q);
       rows.push(...data);
       if (data.length < 1000) break;
@@ -1106,7 +1211,7 @@
           .select('*')
           .order('created_at', { ascending: false })
           .range(offset, offset + PAGE_SIZE - 1);
-        if (activeFolderId) q = q.eq('folder_id', activeFolderId);
+        if (activeFolderId === '__unsorted__') q = q.is('folder_id', null); else if (activeFolderId) q = q.eq('folder_id', activeFolderId);
         data = must(await q);
       }
     } catch (err) {

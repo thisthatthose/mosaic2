@@ -32,32 +32,44 @@
       <div class="floating-bar">
         <div class="bar-left">
           <button id="btnHome" class="brand-btn" type="button">MOSAIC</button>
-          <div id="folderTabs" class="folder-pills" role="tablist" aria-label="폴더"></div>
-          <button id="btnNewFolder" class="pill-add" type="button" title="새 폴더">+ 폴더</button>
+          <div class="nav-pills" role="tablist" aria-label="보기">
+            <button id="navAll" class="folder-pill active" type="button">전체</button>
+            <div class="pop-anchor">
+              <button id="navClassified" class="folder-pill" type="button" aria-haspopup="menu">분류 ▾</button>
+              <div id="folderPopover" class="popover hidden" role="menu"></div>
+            </div>
+            <button id="navUnsorted" class="folder-pill" type="button">미분류</button>
+          </div>
         </div>
 
         <div class="bar-right">
-          <div class="search-box">
+          <div class="search-box pop-anchor">
             <input id="searchInput" type="search" placeholder="제목·태그 검색" aria-label="검색" />
+            <button id="btnTagMenu" class="search-tag-btn" type="button" title="저장된 태그" aria-label="저장된 태그">#</button>
+            <div id="tagPopover" class="popover hidden" role="menu"></div>
           </div>
 
-          <div class="add-wrap">
+          <div class="add-wrap pop-anchor">
             <button id="btnAddMenu" class="btn-primary" type="button">+ 추가</button>
             <div id="addPopover" class="popover hidden" role="menu">
-              <label class="pop-item" for="fileInput">
-                <span>이미지 파일 업로드</span>
-                <small>다중 선택 · 드래그</small>
-              </label>
               <button id="popOpenUrl" class="pop-item" type="button">
-                <span>링크 / 이미지 URL 저장</span>
-                <small>자동 감지 · 폴백 지원</small>
+                <span>URL</span>
+                <small>링크 / 이미지 주소 저장</small>
+              </button>
+              <label class="pop-item" for="fileInput">
+                <span>파일</span>
+                <small>이미지 다중 선택 · 드래그</small>
+              </label>
+              <button id="btnNewFolder" class="pop-item" type="button">
+                <span>폴더</span>
+                <small>새 분류 폴더 만들기</small>
               </button>
             </div>
           </div>
 
-          <div class="more-wrap">
+          <div class="more-wrap pop-anchor">
             <button id="btnMoreMenu" class="icon-btn" type="button" title="메뉴" aria-label="메뉴">⋯</button>
-            <div id="morePopover" class="popover right hidden" role="menu">
+            <div id="morePopover" class="popover hidden" role="menu">
               <button id="menuUndo" class="pop-item" type="button">취소하기 (Ctrl+Z)</button>
               <div class="pop-divider"></div>
               <button id="menuUsage" class="pop-item" type="button" disabled>저장 공간 확인 중</button>
