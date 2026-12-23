@@ -10,6 +10,7 @@
   let folders = [];
   let activeFolderId = null;
   let searchQuery = '';
+  let untaggedFilter = false;
   let items = [];
   let offset = 0;
   let hasMore = true;
@@ -334,20 +335,38 @@
     clearBtn.className = 'pop-item';
     clearBtn.textContent = '태그 필터 해제';
     clearBtn.onclick = () => {
+      untaggedFilter = false;
       $('searchInput').value = '';
-      $('searchInput').dispatchEvent(new Event('input', { bubbles: true }));
+      searchQuery = '';
       closePopovers();
+      resetAndLoadItems();
     };
     pop.appendChild(clearBtn);
+
+    const untaggedBtn = document.createElement('button');
+    untaggedBtn.type = 'button';
+    untaggedBtn.className = 'pop-item' + (untaggedFilter ? ' active' : '');
+    untaggedBtn.textContent = '미지정 (태그 없음)';
+    untaggedBtn.onclick = () => {
+      untaggedFilter = true;
+      $('searchInput').value = '';
+      searchQuery = '';
+      closePopovers();
+      resetAndLoadItems();
+    };
+    pop.appendChild(untaggedBtn);
+
     sorted.forEach((tag) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'pop-item';
       b.textContent = '#' + tag;
       b.onclick = () => {
+        untaggedFilter = false;
         $('searchInput').value = tag;
-        $('searchInput').dispatchEvent(new Event('input', { bubbles: true }));
+        searchQuery = tag;
         closePopovers();
+        resetAndLoadItems();
       };
       pop.appendChild(b);
     });
@@ -482,8 +501,19 @@
   const words = (text) => String(text || '').split(/[\s,#]+/).filter(Boolean);
 
   function matches(item) {
-    const fields = [item.title, ...(item.tags || [])].map(jamo);
-    return words(searchQuery).every((w) => fields.some((f) => f.includes(jamo(w))));
+    if (untaggedFilter && Array.isArray(item.tags) && item.tags.length > 0) return false;
+    const qs = words(searchQuery);
+    if (!qs.length) return true;
+    const titleRaw = String(item.title || '').normalize('NFC').toLowerCase();
+    const tagsRaw = (item.tags || []).map((t) => String(t || '').normalize('NFC').toLowerCase());
+    const combinedRaw = [titleRaw, ...tagsRaw].join(' ');
+    const combinedJamo = jamo(combinedRaw);
+    const fieldsJamo = [titleRaw, ...tagsRaw].map(jamo);
+    return qs.every((w) => {
+      const wr = w.normalize('NFC').toLowerCase();
+      const wj = jamo(wr);
+      return combinedRaw.includes(wr) || combinedJamo.includes(wj) || fieldsJamo.some((f) => f.includes(wj));
+    });
   }
 
   // 검색과 정리에 쓰는 전체 목록 (30초 동안 재사용)
@@ -1180,6 +1210,7 @@
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       searchQuery = e.target.value.trim();
+      if (searchQuery) untaggedFilter = false;
       resetAndLoadItems();
     }, 220);
   });
@@ -1202,7 +1233,7 @@
     const seq = loadSeq;
     let data;
     try {
-      if (searchQuery || sortMode !== 'newest') {
+      if (searchQuery || untaggedFilter || sortMode !== 'newest') {
         let rows = (await fetchAll()).filter(matches);
         if (SORTERS[sortMode]) rows = [...rows].sort(SORTERS[sortMode]);
         data = rows.slice(offset, offset + PAGE_SIZE);
