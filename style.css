@@ -124,8 +124,7 @@ button, label.btn-primary, label.btn-secondary {
 .folder-pills {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 8px 4px 2px;
+  gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
   max-width: 44vw;
@@ -267,11 +266,6 @@ button, label.btn-primary, label.btn-secondary {
 .tag-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag-suggestion { font-size: 0.74rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .tag-suggestion.active, .tag-suggestion:hover { background: var(--ink); color: #fff; }
-.word-box { position: relative; display: inline-flex; flex: none; }
-.word-box > :first-child { white-space: nowrap; }
-.word-edit { position: absolute; top: -7px; right: -7px; width: 17px; height: 17px; padding: 0; display: grid; place-items: center; font-size: 0.62rem; line-height: 1; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
-.word-edit:hover { color: var(--ink); border-color: var(--ink); }
-.tag-suggest:not(:empty) { padding: 7px 7px 0 0; gap: 11px; }
 .tag-chip-word { font-size: 0.74rem; padding: 4px 11px; border-radius: 999px; background: var(--surface-soft); border: 1px solid var(--line); }
 .overlay-title {
   color: #fff;
@@ -451,3 +445,30 @@ button, label.btn-primary, label.btn-secondary {
   box-shadow: 0 10px 24px rgba(0,0,0,0.18);
 }
 @media (max-width: 680px) { .toast-stack { left: 16px; right: 16px; bottom: 78px; align-items: center; } }
+
+/* 길게 누르기 */
+.card, .folder-pill, .tag-chip-word, .tag-suggestion, .m-chip { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.folder-pill { flex: none; }
+
+/* 정렬 메뉴 */
+.pop-label { font-size: 0.7rem; color: var(--muted); padding: 4px 12px; }
+.pop-item.checked::after { content: ' ✓'; }
+#morePopover { max-height: 75dvh; overflow-y: auto; }
+
+/* 다중 선택 */
+.selecting .card-overlay, .selecting .mobile-fab-wrap { display: none; }
+.card.selected { outline: 3px solid var(--ink); outline-offset: 2px; }
+.card.selected::after { content: '✓'; position: absolute; top: 8px; left: 8px; width: 24px; height: 24px; border-radius: 999px; background: var(--ink); color: #fff; display: grid; place-items: center; font-size: 0.8rem; }
+.selecting .stage { padding-bottom: 110px; }
+.select-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 40; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; width: max-content; max-width: calc(100% - 20px); padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 10px 30px rgba(0,0,0,0.16); font-size: 0.82rem; }
+
+/* 팝업, 휴지통 */
+.sheet-layer { z-index: 70; }
+.sheet-card { width: min(300px, 100%); max-height: 80dvh; overflow-y: auto; }
+.sheet-card h3 { margin: 0; font-size: 0.95rem; word-break: break-all; }
+.sheet-choices { display: flex; flex-direction: column; gap: 8px; }
+.sheet-choices button { flex: none; }
+.trash-list { display: flex; flex-direction: column; gap: 8px; max-height: 50dvh; overflow-y: auto; }
+.trash-row { display: flex; align-items: center; gap: 10px; }
+.trash-thumb { width: 48px; height: 48px; flex: none; border-radius: 8px; object-fit: cover; background: var(--surface-soft); display: grid; place-items: center; font-size: 0.6rem; }
+.trash-title { flex: 1; min-width: 0; font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -61,9 +61,15 @@
               <button id="menuUndo" class="pop-item" type="button">취소하기 (Ctrl+Z)</button>
               <div class="pop-divider"></div>
               <button id="menuUsage" class="pop-item" type="button" disabled>저장 공간 확인 중</button>
-              <button id="menuSort" class="pop-item" type="button">큰 파일부터 보기</button>
-              <button id="menuManage" class="pop-item" type="button">다운로드 · 일괄 삭제</button>
-              <button id="menuEmptyTrash" class="pop-item" type="button">삭제한 파일 지금 비우기</button>
+              <button id="menuManage" class="pop-item" type="button">ZIP 다운로드</button>
+              <button id="menuTrash" class="pop-item" type="button">휴지통</button>
+              <div class="pop-divider"></div>
+              <div class="pop-label">정렬 기준</div>
+              <button class="pop-item" type="button" data-sort="newest">생성날짜 최신순</button>
+              <button class="pop-item" type="button" data-sort="oldest">생성날짜 오래된순</button>
+              <button class="pop-item" type="button" data-sort="large">이미지 크기 큰순</button>
+              <button class="pop-item" type="button" data-sort="small">이미지 크기 작은순</button>
+              <button class="pop-item" type="button" data-sort="heavy">파일 용량 큰순</button>
               <div class="pop-divider"></div>
               <button id="menuRenameFolder" class="pop-item" type="button">현재 폴더 이름 변경</button>
               <button id="menuDeleteFolder" class="pop-item danger" type="button">현재 폴더 삭제</button>
@@ -101,13 +107,12 @@
   <div id="manageModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>다운로드 · 일괄 삭제</h3>
+        <h3>ZIP 다운로드</h3>
         <button id="btnCloseManage" class="icon-btn" type="button">✕</button>
       </div>
       <select id="manageScope" aria-label="대상"></select>
       <p id="manageInfo" class="muted"></p>
       <div class="modal-actions">
-        <button id="btnBulkDelete" class="btn-danger hidden" type="button">삭제</button>
         <button id="btnZip" class="btn-primary" type="button">ZIP 다운로드</button>
       </div>
     </div>
@@ -162,6 +167,36 @@
           <button id="btnDeleteItem" class="btn-danger" type="button">삭제</button>
         </div>
       </aside>
+    </div>
+  </div>
+
+  <div id="selectBar" class="select-bar hidden" role="toolbar" aria-label="다중 선택">
+    <span id="selectCount"></span>
+    <button id="btnSelAll" class="btn-secondary" type="button">전체 선택</button>
+    <button id="btnSelMove" class="btn-secondary" type="button">분류</button>
+    <button id="btnSelDelete" class="btn-danger" type="button">삭제</button>
+    <button id="btnSelCancel" class="btn-secondary" type="button">취소</button>
+  </div>
+
+  <div id="trashModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>휴지통</h3>
+        <button id="btnCloseTrash" class="icon-btn" type="button">✕</button>
+      </div>
+      <p id="trashInfo" class="muted"></p>
+      <div id="trashList" class="trash-list"></div>
+      <div class="modal-actions">
+        <button id="btnRestoreAll" class="btn-secondary" type="button">모두 복구</button>
+        <button id="btnEmptyBin" class="btn-danger" type="button">휴지통 비우기</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="actionSheet" class="modal sheet-layer hidden" role="dialog" aria-modal="true">
+    <div class="modal-card sheet-card">
+      <h3 id="sheetTitle"></h3>
+      <div id="sheetChoices" class="sheet-choices"></div>
     </div>
   </div>
 

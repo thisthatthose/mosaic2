@@ -15,7 +15,10 @@
   let hasMore = true;
   let isLoading = false;
   let loadSeq = 0;
-  let sortBySize = false;
+  let sortMode = 'newest';
+  try { sortMode = localStorage.getItem('mosaic_sort') || 'newest'; } catch {}
+  let selectMode = false;
+  const selected = new Set();
   let activeDetailItem = null;
   let pendingUrl = '';
   const signedCache = new Map();
@@ -99,6 +102,55 @@
   });
   document.addEventListener('click', closePopovers);
 
+  // 1초 길게 누르기
+  function onLongPress(el, action) {
+    let timer = null;
+    let fired = false;
+    let touch = false;
+    let x = 0;
+    let y = 0;
+    const cancel = () => { clearTimeout(timer); timer = null; };
+    el.addEventListener('pointerdown', (e) => {
+      cancel();
+      fired = false;
+      touch = e.pointerType !== 'mouse';
+      if (e.button !== 0 || e.target.closest('.overlay-chip')) return;
+      x = e.clientX;
+      y = e.clientY;
+      timer = setTimeout(() => { fired = true; action(); }, 1000);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel();
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((type) => el.addEventListener(type, cancel));
+    el.addEventListener('contextmenu', (e) => { if (touch || fired) e.preventDefault(); });
+    // 길게 누른 뒤 손을 뗄 때의 클릭은 무시
+    el.addEventListener('click', (e) => {
+      if (!fired) return;
+      fired = false;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+  }
+
+  // 작은 선택 팝업. 빈 곳을 누르면 취소
+  function openSheet(title, choices) {
+    $('sheetTitle').textContent = title;
+    const box = $('sheetChoices');
+    box.innerHTML = '';
+    choices.forEach(({ label, danger, run }) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = danger ? 'btn-danger' : 'btn-secondary';
+      b.textContent = label;
+      b.onclick = () => { closeSheet(); run(); };
+      box.appendChild(b);
+    });
+    $('actionSheet').classList.remove('hidden');
+  }
+  const closeSheet = () => $('actionSheet').classList.add('hidden');
+  $('actionSheet').addEventListener('click', (e) => { if (e.target === $('actionSheet')) closeSheet(); });
+
   // 취소하기 (Ctrl+Z)
   const undoStack = [];
   let undoing = false;
@@ -153,23 +205,41 @@
     try { localStorage.setItem(trashKey(), JSON.stringify(list)); } catch {}
   }
 
+  async function readBin() {
+    const rows = [];
+    for (let from = 0; ; from += 1000) {
+      const data = must(await sb.from('trash').select('*').order('deleted_at', { ascending: false }).range(from, from + 999));
+      rows.push(...data);
+      if (data.length < 1000) return rows;
+    }
+  }
+
+  // 보관함과 휴지통 어디에서도 쓰지 않는 파일만 삭제
+  async function removeUnusedFiles(paths) {
+    let binPaths = [];
+    try {
+      binPaths = (await readBin()).flatMap((r) => [r.data.path, r.data.thumb_path]);
+    } catch (err) {
+      if (!['42P01', 'PGRST205'].includes(err.code)) return false;
+    }
+    for (let i = 0; i < paths.length; i += 100) {
+      const chunk = paths.slice(i, i + 100);
+      const results = await Promise.all(['path', 'thumb_path'].map((column) =>
+        sb.from('items').select(column).in(column, chunk)));
+      if (results.some((r) => r.error)) return false;
+      const used = new Set([...binPaths, ...results.flatMap((r) => r.data.flatMap((row) => Object.values(row)))]);
+      const unused = chunk.filter((path) => !used.has(path));
+      if (!unused.length) continue;
+      const { error } = await sb.storage.from(BUCKET).remove(unused);
+      if (error) return false;
+    }
+    return true;
+  }
+
+  // 예전 버전에서 삭제해 이 브라우저에만 기록된 파일 정리
   async function purgeTrash(ttl = TRASH_TTL) {
-    const due = readTrash().filter((t) => Date.now() - t.at >= ttl);
-    for (const entry of due) {
-      let failed = false;
-      for (let i = 0; i < entry.paths.length; i += 100) {
-        const chunk = entry.paths.slice(i, i + 100);
-        // 다시 저장했거나 복구한 항목이 쓰는 파일은 지우지 않음
-        const results = await Promise.all(['path', 'thumb_path'].map((column) =>
-          sb.from('items').select(column).in(column, chunk)));
-        if (results.some((r) => r.error)) { failed = true; continue; }
-        const used = new Set(results.flatMap((r) => r.data.flatMap((row) => Object.values(row))));
-        const unused = chunk.filter((path) => !used.has(path));
-        if (!unused.length) continue;
-        const { error } = await sb.storage.from(BUCKET).remove(unused);
-        if (error) failed = true;
-      }
-      if (!failed) writeTrash(readTrash().filter((t) => t.at !== entry.at));
+    for (const entry of readTrash().filter((t) => Date.now() - t.at >= ttl)) {
+      if (await removeUnusedFiles(entry.paths)) writeTrash(readTrash().filter((t) => t.at !== entry.at));
     }
   }
 
@@ -178,21 +248,6 @@
     const { data } = await sb.from('folders').select('*').order('created_at', { ascending: true });
     folders = data || [];
     renderFolderTabs();
-  }
-
-  // 단어 칸 우측 위에 수정 표시를 붙임
-  function wordBox(main, label, onEdit) {
-    const box = document.createElement('span');
-    box.className = 'word-box';
-    const edit = document.createElement('button');
-    edit.type = 'button';
-    edit.className = 'word-edit';
-    edit.textContent = '✎';
-    edit.title = label;
-    edit.setAttribute('aria-label', label);
-    edit.onclick = (e) => { e.stopPropagation(); onEdit(); };
-    box.append(main, edit);
-    return box;
   }
 
   function renderFolderTabs() {
@@ -209,7 +264,8 @@
       b.className = 'folder-pill' + (activeFolderId === f.id ? ' active' : '');
       b.textContent = f.name;
       b.onclick = () => selectFolder(f.id);
-      nav.appendChild(wordBox(b, `${f.name} 폴더 이름 수정`, () => renameFolder(f.id)));
+      onLongPress(b, () => openFolderSheet(f.id));
+      nav.appendChild(b);
     });
 
     const cur = folders.find((f) => f.id === activeFolderId);
@@ -231,6 +287,16 @@
     const found = folders.find((f) => f.name.toLowerCase() === pick.trim().toLowerCase());
     if (found) selectFolder(found.id);
   });
+
+  function openFolderSheet(id) {
+    const folder = folders.find((f) => f.id === id);
+    if (!folder) return;
+    openSheet(`폴더 '${folder.name}'`, [
+      { label: '이름 수정', run: () => renameFolder(id) },
+      { label: '폴더 삭제 (자료는 남김)', danger: true, run: () => deleteFolder(id) }
+    ]);
+  }
+  onLongPress($('mFolderBtn'), () => openFolderSheet(activeFolderId));
 
   $('btnNewFolder').addEventListener('click', async () => {
     const name = prompt('새 폴더 이름');
@@ -268,29 +334,31 @@
     renameFolder(activeFolderId);
   });
 
-  $('menuDeleteFolder').addEventListener('click', async () => {
-    closePopovers();
-    if (!activeFolderId) return toast('전체 탭은 삭제할 수 없습니다.');
-    if (!confirm('이 폴더를 삭제할까요? 안의 자료는 전체 보관함에 남습니다.')) return;
-    const id = activeFolderId;
+  async function deleteFolder(id) {
     const folder = folders.find((f) => f.id === id);
+    if (!folder) return;
     const members = await sb.from('items').select('id').eq('folder_id', id);
     if (members.error) return toast(`삭제 실패: ${members.error.message}`);
     const { error } = await sb.from('folders').delete().eq('id', id);
-    if (!error) {
-      pushUndo('폴더 삭제', async () => {
-        must(await sb.from('folders').upsert(folder));
-        const ids = members.data.map((m) => m.id);
-        for (let i = 0; i < ids.length; i += 100) {
-          must(await sb.from('items').update({ folder_id: id }).in('id', ids.slice(i, i + 100)));
-        }
-        if (!folders.some((f) => f.id === id)) folders.push(folder);
-        folders.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
-      });
-      folders = folders.filter((f) => f.id !== activeFolderId);
-      await selectFolder(null);
-      toast('폴더 삭제됨');
-    }
+    if (error) return toast(`삭제 실패: ${error.message}`);
+    pushUndo('폴더 삭제', async () => {
+      must(await sb.from('folders').upsert(folder));
+      const ids = members.data.map((m) => m.id);
+      for (let i = 0; i < ids.length; i += 100) {
+        must(await sb.from('items').update({ folder_id: id }).in('id', ids.slice(i, i + 100)));
+      }
+      if (!folders.some((f) => f.id === id)) folders.push(folder);
+      folders.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    });
+    folders = folders.filter((f) => f.id !== id);
+    await selectFolder(activeFolderId === id ? null : activeFolderId);
+    toast('폴더 삭제됨 · Ctrl+Z로 취소');
+  }
+
+  $('menuDeleteFolder').addEventListener('click', () => {
+    closePopovers();
+    if (!activeFolderId) return toast('전체 탭은 삭제할 수 없습니다.');
+    if (confirm('이 폴더를 삭제할까요? 안의 자료는 전체 보관함에 남습니다.')) deleteFolder(activeFolderId);
   });
 
   // 검색: 제목+태그, 띄어쓰기로 나눈 단어를 모두 포함, 입력 중인 한글도 일부 일치
@@ -354,21 +422,132 @@
   }
 
   $('btnMoreMenu').addEventListener('click', () => showUsage());
-  $('menuSort').addEventListener('click', async () => {
+  const SORTERS = {
+    newest: null,
+    oldest: (a, b) => String(a.created_at).localeCompare(String(b.created_at)),
+    large: (a, b) => (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0),
+    small: (a, b) => ((a.width * a.height) || Infinity) - ((b.width * b.height) || Infinity) || 0,
+    heavy: (a, b) => (b.bytes || 0) - (a.bytes || 0)
+  };
+  if (!(sortMode in SORTERS)) sortMode = 'newest';
+
+  const sortButtons = [...document.querySelectorAll('[data-sort]')];
+  const markSort = () => sortButtons.forEach((b) => b.classList.toggle('checked', b.dataset.sort === sortMode));
+  sortButtons.forEach((b) => b.addEventListener('click', async () => {
     closePopovers();
-    sortBySize = !sortBySize;
-    $('menuSort').textContent = sortBySize ? '최신순으로 보기' : '큰 파일부터 보기';
+    sortMode = b.dataset.sort;
+    try { localStorage.setItem('mosaic_sort', sortMode); } catch {}
+    markSort();
     await resetAndLoadItems();
-  });
-  $('menuEmptyTrash').addEventListener('click', async () => {
-    closePopovers();
-    if (!confirm('삭제한 파일을 지금 비울까요? 삭제는 더 이상 취소할 수 없습니다.')) return;
-    for (let i = undoStack.length - 1; i >= 0; i--) {
-      if (undoStack[i].label === '삭제') undoStack.splice(i, 1);
+  }));
+  markSort();
+
+  // 휴지통
+  const needsTrashSql = (err) => ['42P01', 'PGRST205'].includes(err?.code);
+  const errorText = (err) => needsTrashSql(err)
+    ? 'Supabase에서 trash.sql을 먼저 실행하세요.'
+    : err.message || String(err);
+
+  async function restoreRows(rows) {
+    let conflicts = 0;
+    for (const row of rows) {
+      const folder_id = folders.some((f) => f.id === row.folder_id) ? row.folder_id : null;
+      const { error } = await sb.from('items').insert({ ...row, folder_id });
+      if (error && error.code !== '23505') throw error;
+      if (error) {
+        // 이미 복구된 항목은 휴지통에서만 정리, 다시 저장한 같은 이미지는 남겨 둠
+        const same = must(await sb.from('items').select('id').eq('id', row.id));
+        if (!same.length) { conflicts++; continue; }
+      }
+      must(await sb.from('trash').delete().eq('id', row.id));
     }
-    await purgeTrash(0);
-    await showUsage();
-    toast(readTrash().length ? '일부 파일을 비우지 못했습니다.' : '비웠습니다.');
+    allCache = null;
+    if (conflicts) toast(`${conflicts}개는 같은 자료가 이미 있어 휴지통에 남겼습니다.`);
+  }
+
+  async function renderBin() {
+    const list = $('trashList');
+    $('trashInfo').textContent = '불러오는 중';
+    list.innerHTML = '';
+    let rows;
+    try {
+      rows = await readBin();
+    } catch (err) {
+      $('trashInfo').textContent = errorText(err);
+      $('btnEmptyBin').disabled = true;
+      $('btnRestoreAll').disabled = true;
+      return;
+    }
+    $('trashInfo').textContent = rows.length ? `${rows.length}개` : '휴지통이 비어 있습니다.';
+    $('btnEmptyBin').disabled = !rows.length;
+    $('btnRestoreAll').disabled = !rows.length;
+    for (const { data: row, deleted_at } of rows) {
+      const line = document.createElement('div');
+      line.className = 'trash-row';
+      const thumb = document.createElement(row.path ? 'img' : 'span');
+      thumb.className = 'trash-thumb';
+      if (row.path) {
+        thumb.loading = 'lazy';
+        thumb.alt = '';
+        getSignedUrl(row.thumb_path || row.path).then((url) => { thumb.src = url; });
+      } else {
+        thumb.textContent = 'LINK';
+      }
+      const text = document.createElement('span');
+      text.className = 'trash-title';
+      text.textContent = `${row.title || row.source_url || '제목 없음'} · ${new Date(deleted_at || Date.now()).toLocaleDateString('ko-KR')}`;
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'btn-secondary';
+      back.textContent = '복구';
+      back.onclick = () => binJob(async () => { await restoreRows([row]); });
+      line.append(thumb, text, back);
+      list.appendChild(line);
+    }
+  }
+
+  let binBusy = false;
+  async function binJob(job) {
+    if (binBusy) return;
+    binBusy = true;
+    try {
+      await job();
+      await resetAndLoadItems();
+    } catch (err) {
+      console.error(err);
+      toast(`실패: ${errorText(err)}`);
+    } finally {
+      await renderBin();
+      binBusy = false;
+    }
+  }
+
+  $('menuTrash').addEventListener('click', () => {
+    closePopovers();
+    $('trashModal').classList.remove('hidden');
+    renderBin();
+  });
+  $('btnCloseTrash').addEventListener('click', () => $('trashModal').classList.add('hidden'));
+  $('trashModal').addEventListener('click', (e) => { if (e.target === $('trashModal')) $('trashModal').classList.add('hidden'); });
+  $('btnRestoreAll').addEventListener('click', () => binJob(async () => {
+    await restoreRows((await readBin()).map((r) => r.data));
+  }));
+  $('btnEmptyBin').addEventListener('click', () => {
+    if (!confirm('휴지통을 비울까요? 비운 자료는 복구할 수 없습니다.')) return;
+    binJob(async () => {
+      const rows = await readBin();
+      const paths = [...new Set(rows.flatMap((r) => [r.data.path, r.data.thumb_path]).filter(Boolean))];
+      for (const part of chunks(rows)) must(await sb.from('trash').delete().in('id', part.map((r) => r.id)));
+      for (let i = undoStack.length - 1; i >= 0; i--) {
+        if (undoStack[i].label === '삭제') undoStack.splice(i, 1);
+      }
+      if (paths.length && !(await removeUnusedFiles(paths))) {
+        writeTrash([...readTrash(), { at: Date.now(), paths }]);
+        toast('일부 파일은 나중에 다시 정리합니다.');
+      }
+      await purgeTrash(0);
+      await showUsage();
+    });
   });
 
   // 태그 추천
@@ -425,9 +604,8 @@
         b.textContent = `${rank === 2 ? '혹시 ' : ''}${tag} · ${count}`;
         b.onmousedown = (e) => e.preventDefault(); // 입력창 포커스 유지
         b.onclick = () => useTag(tag);
-        const wrapped = wordBox(b, `${tag} 태그 수정`, () => renameTag(tag));
-        wrapped.lastChild.onmousedown = (e) => e.preventDefault();
-        box.appendChild(wrapped);
+        onLongPress(b, () => openTagSheet(tag));
+        box.appendChild(b);
       });
   }
 
@@ -465,11 +643,23 @@
       const chip = document.createElement('span');
       chip.className = 'tag-chip-word';
       chip.textContent = tag;
-      box.appendChild(wordBox(chip, `${tag} 태그 수정`, () => renameTag(tag)));
+      onLongPress(chip, () => openTagSheet(tag));
+      box.appendChild(chip);
     });
   }
 
-  async function renameTag(oldTag) {
+  async function openTagSheet(tag) {
+    await tagSave;
+    // 입력하다 만 글자는 태그로 저장하지 않음
+    $('detailTags').value = (activeDetailItem?.tags || []).join(' ');
+    $('detailTags').blur();
+    openSheet(`태그 '${tag}'`, [
+      { label: '이름 수정', run: () => renameTag(tag) },
+      { label: '태그 삭제 (자료는 남김)', danger: true, run: () => renameTag(tag, true) }
+    ]);
+  }
+
+  async function renameTag(oldTag, remove = false) {
     if (renaming) return;
     renaming = true;
     try {
@@ -477,12 +667,15 @@
       // 입력하다 만 글자는 태그로 저장하지 않음
       $('detailTags').value = (activeDetailItem?.tags || []).join(' ');
       $('tagSuggest').innerHTML = '';
-      const typed = words(prompt(`'${oldTag}' 태그를 무엇으로 바꿀까요?\n이 태그가 붙은 모든 자료에 반영됩니다.`, oldTag));
-      if (!typed.length) return;
-      if (typed.length > 1) return toast('태그는 띄어쓰기 없이 한 단어로 입력하세요.');
-      const next = typed[0].normalize('NFC');
-      if (next === oldTag) return;
-      if (knownTags.has(next) && !confirm(`'${next}' 태그가 이미 있습니다. 하나로 합칠까요?`)) return;
+      let next = null;
+      if (!remove) {
+        const typed = words(prompt(`'${oldTag}' 태그를 무엇으로 바꿀까요?\n이 태그가 붙은 모든 자료에 반영됩니다.`, oldTag));
+        if (!typed.length) return;
+        if (typed.length > 1) return toast('태그는 띄어쓰기 없이 한 단어로 입력하세요.');
+        next = typed[0].normalize('NFC');
+        if (next === oldTag) return;
+        if (knownTags.has(next) && !confirm(`'${next}' 태그가 이미 있습니다. 하나로 합칠까요?`)) return;
+      }
 
       const rows = [];
       for (let from = 0; ; from += 1000) {
@@ -499,7 +692,7 @@
       };
       try {
         for (const row of rows) {
-          const tags = [...new Set(row.tags.map((t) => (t === oldTag ? next : t)))];
+          const tags = [...new Set(row.tags.map((t) => (t === oldTag ? next : t)).filter(Boolean))];
           must(await sb.from('items').update({ tags }).eq('id', row.id));
           done.push(row);
           apply(row.id, tags);
@@ -507,7 +700,7 @@
       } finally {
         // 중간에 실패해도 바뀐 것까지는 취소할 수 있게 기록
         if (done.length) {
-          pushUndo('태그 이름 변경', async () => {
+          pushUndo(remove ? '태그 삭제' : '태그 이름 변경', async () => {
             for (const row of done) {
               must(await sb.from('items').update({ tags: row.tags }).eq('id', row.id));
               apply(row.id, row.tags);
@@ -520,7 +713,7 @@
         renderTagChips();
       }
       if (searchQuery) await resetAndLoadItems();
-      toast(`태그 ${done.length}개 자료에서 수정됨`);
+      toast(`태그 ${done.length}개 자료에서 ${remove ? '삭제' : '수정'}됨`);
     } catch (err) {
       console.error(err);
       toast(`수정 실패: ${err.message || err}`);
@@ -551,17 +744,15 @@
   }
 
   async function describeSelection() {
-    const { type, rows } = await selection();
+    const { rows } = await selection();
     const size = rows.reduce((sum, r) => sum + (r.bytes || 0), 0);
     $('manageInfo').textContent = `${rows.length}개 · 원본 약 ${(size / 1024 ** 2).toFixed(1)}MB`;
-    $('btnBulkDelete').classList.toggle('hidden', type === 'all' || type === 'unsorted');
-    $('btnBulkDelete').textContent = type === 'folder' ? '폴더와 안의 자료 삭제' : '이 태그의 자료 삭제';
   }
 
   async function withManageLock(job) {
     if (manageBusy) return;
     manageBusy = true;
-    ['manageScope', 'btnZip', 'btnBulkDelete'].forEach((id) => { $(id).disabled = true; });
+    ['manageScope', 'btnZip'].forEach((id) => { $(id).disabled = true; });
     try {
       await job();
     } catch (err) {
@@ -569,7 +760,7 @@
       $('manageInfo').textContent = `실패: ${err.message || err}`;
     } finally {
       manageBusy = false;
-      ['manageScope', 'btnZip', 'btnBulkDelete'].forEach((id) => { $(id).disabled = false; });
+      ['manageScope', 'btnZip'].forEach((id) => { $(id).disabled = false; });
     }
   }
 
@@ -678,50 +869,110 @@
     saveBlob(zip.finish(), `mosaic_${new Date().toLocaleDateString('sv')}.zip`);
     $('manageInfo').textContent = failed
       ? `${failed}개를 받지 못했습니다. 목록.csv에서 확인하고, 삭제 전에 다시 받으세요.`
-      : `${rows.length}개를 ZIP으로 만들었습니다. 파일이 열리는지 확인한 뒤 삭제하세요.`;
+      : `${rows.length}개를 ZIP으로 만들었습니다. 파일이 열리는지 확인하세요.`;
   }));
 
-  $('btnBulkDelete').addEventListener('click', () => withManageLock(async () => {
-    const { type, value, rows } = await selection();
-    if (type !== 'folder' && type !== 'tag') return;
-    const folder = type === 'folder' ? folders.find((f) => f.id === value) : null;
-    const what = folder ? `'${folder.name}' 폴더와 안의 자료` : `태그 '${value}'가 붙은 자료(모든 폴더)`;
-    if (!confirm(`${what} ${rows.length}개를 삭제할까요?`)) return;
+  // 다중 선택
+  function updateSelection() {
+    document.querySelectorAll('#masonryGrid .card').forEach((card) => {
+      card.classList.toggle('selected', selected.has(card.dataset.id));
+    });
+    $('appView').classList.toggle('selecting', selectMode);
+    $('selectBar').classList.toggle('hidden', !selectMode);
+    $('selectCount').textContent = `${selected.size}개 선택`;
+    $('btnSelMove').disabled = !selected.size;
+    $('btnSelDelete').disabled = !selected.size;
+  }
 
-    const deleted = [];
-    let folderDeleted = false;
-    const at = Date.now() + Math.random();
-    let problem = null;
-    for (const part of chunks(rows)) {
-      const { error } = await sb.from('items').delete().in('id', part.map((r) => r.id));
-      if (error) { problem = error; break; }
-      deleted.push(...part);
+  function startSelection(id) {
+    selectMode = true;
+    selected.add(id);
+    closePopovers();
+    updateSelection();
+  }
+
+  function toggleSelected(id) {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    updateSelection();
+  }
+
+  function endSelection() {
+    selectMode = false;
+    selected.clear();
+    updateSelection();
+  }
+
+  // 화면에 아직 안 불러온 자료까지 포함해 현재 폴더·검색 결과 전체
+  async function viewRows() {
+    allCache = null;
+    return (await fetchAll()).filter(matches);
+  }
+
+  let selBusy = false;
+  async function selectionJob(job) {
+    if (selBusy) return;
+    selBusy = true;
+    try {
+      await job();
+    } catch (err) {
+      console.error(err);
+      toast(`실패: ${errorText(err)}`);
+    } finally {
+      selBusy = false;
     }
-    if (folder && !problem) {
-      const { error } = await sb.from('folders').delete().eq('id', folder.id);
-      if (error) problem = error;
-      else folderDeleted = true;
-    }
-    if (deleted.length || folderDeleted) {
-      const paths = [...new Set(deleted.flatMap((r) => [r.path, r.thumb_path]).filter(Boolean))];
-      if (paths.length) writeTrash([...readTrash(), { at, paths }]);
-      pushUndo('삭제', async () => {
-        if (folderDeleted) must(await sb.from('folders').upsert(folder));
-        if (folderDeleted && !folders.some((f) => f.id === folder.id)) folders.push(folder);
-        for (const part of chunks(deleted)) must(await sb.from('items').upsert(part));
-        writeTrash(readTrash().filter((t) => t.at !== at));
-      });
-    }
-    if (folderDeleted) {
-      folders = folders.filter((f) => f.id !== folder.id);
-      if (activeFolderId === folder.id) activeFolderId = null;
-      renderFolderTabs();
-    }
+  }
+
+  $('btnSelCancel').addEventListener('click', endSelection);
+  $('btnSelAll').addEventListener('click', () => selectionJob(async () => {
+    const rows = await viewRows();
+    if (!selectMode) return;
+    rows.forEach((r) => selected.add(r.id));
+    updateSelection();
+  }));
+
+  $('btnSelDelete').addEventListener('click', () => selectionJob(async () => {
+    const rows = (await viewRows()).filter((r) => selected.has(r.id));
+    const count = await removeItems(rows);
+    endSelection();
     await resetAndLoadItems();
-    if (problem) throw problem;
-    $('manageModal').classList.add('hidden');
-    toast(`${deleted.length}개 삭제됨 · Ctrl+Z로 취소`);
+    if (count) toast(`${count}개를 휴지통으로 옮겼습니다.`);
   }));
+
+  $('btnSelMove').addEventListener('click', () => {
+    const choose = (folder_id) => () => selectionJob(async () => {
+      const rows = (await viewRows()).filter((r) => selected.has(r.id) && (r.folder_id || null) !== folder_id);
+      const done = [];
+      try {
+        for (const part of chunks(rows)) {
+          must(await sb.from('items').update({ folder_id }).in('id', part.map((r) => r.id)));
+          done.push(...part.map((r) => ({ id: r.id, folder_id: r.folder_id || null })));
+        }
+      } finally {
+        if (done.length) {
+          pushUndo('분류', async () => {
+            for (const before of new Set(done.map((d) => d.folder_id))) {
+              const ids = done.filter((d) => d.folder_id === before).map((d) => d.id);
+              for (const part of chunks(ids)) must(await sb.from('items').update({ folder_id: before }).in('id', part));
+            }
+          });
+        }
+      }
+      endSelection();
+      await resetAndLoadItems();
+      toast(`${done.length}개 분류됨`);
+    });
+    openSheet(`${selected.size}개를 분류할 폴더`, [
+      { label: '미분류', run: choose(null) },
+      ...folders.map((f) => ({ label: f.name, run: choose(f.id) }))
+    ]);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('actionSheet').classList.contains('hidden')) return closeSheet();
+    if (selectMode) endSelection();
+  });
 
   // Search
   let searchTimer = null;
@@ -741,6 +992,7 @@
     offset = 0;
     hasMore = true;
     $('masonryGrid').innerHTML = '';
+    endSelection();
     await loadMoreItems();
   }
 
@@ -750,9 +1002,9 @@
     const seq = loadSeq;
     let data;
     try {
-      if (searchQuery || sortBySize) {
+      if (searchQuery || sortMode !== 'newest') {
         let rows = (await fetchAll()).filter(matches);
-        if (sortBySize) rows = [...rows].sort((a, b) => (b.bytes || 0) - (a.bytes || 0));
+        if (SORTERS[sortMode]) rows = [...rows].sort(SORTERS[sortMode]);
         data = rows.slice(offset, offset + PAGE_SIZE);
       } else {
         let q = sb.from('items')
@@ -822,6 +1074,7 @@
       const img = document.createElement('img');
       if (item.width && item.height) img.style.aspectRatio = `${item.width} / ${item.height}`;
       img.loading = 'lazy';
+      img.draggable = false;
       img.alt = item.title || '';
       img.src = item._localUrl || await getSignedUrl(item.thumb_path || item.path);
       card.appendChild(img);
@@ -842,7 +1095,13 @@
 
     if (!item._temp) card.appendChild(createOverlay(item));
 
-    card.onclick = () => { if (!item._temp) openDetail(item); };
+    card.onclick = () => {
+      if (item._temp) return;
+      if (selectMode) toggleSelected(item.id);
+      else openDetail(item);
+    };
+    if (!item._temp) onLongPress(card, () => startSelection(item.id));
+    card.classList.toggle('selected', selected.has(item.id));
     // 복구와 실시간 알림이 겹쳐도 같은 카드는 하나만
     grid.querySelector(`.card[data-id="${item.id}"]`)?.remove();
     if (prepend) grid.prepend(card);
@@ -880,26 +1139,44 @@
     return ov;
   }
 
+  // 휴지통에 먼저 기록한 뒤 보관함에서 제거
+  async function removeItems(targets) {
+    const rows = targets.map((t) => Object.fromEntries(Object.entries(t).filter(([k]) => !k.startsWith('_'))));
+    const done = [];
+    try {
+      for (const part of chunks(rows)) {
+        const ids = part.map((r) => r.id);
+        must(await sb.from('trash').upsert(part.map((r) => ({ id: r.id, data: r, deleted_at: new Date().toISOString() }))));
+        const { error } = await sb.from('items').delete().in('id', ids);
+        if (error) {
+          await sb.from('trash').delete().in('id', ids);
+          throw error;
+        }
+        done.push(...part);
+      }
+    } finally {
+      if (done.length) {
+        pushUndo('삭제', () => restoreRows(done));
+        const gone = new Set(done.map((r) => r.id));
+        document.querySelectorAll('#masonryGrid .card').forEach((card) => {
+          if (gone.has(card.dataset.id)) card.remove();
+        });
+        items = items.filter((i) => !gone.has(i.id));
+        offset = items.length;
+        $('emptyState').classList.toggle('hidden', $('masonryGrid').children.length > 0);
+      }
+    }
+    return done.length;
+  }
+
   async function deleteItem(target) {
-    const row = Object.fromEntries(Object.entries(target).filter(([k]) => !k.startsWith('_')));
-    const { error } = await sb.from('items').delete().eq('id', row.id);
-    if (error) return toast(`삭제 실패: ${error.message}`);
-
-    const paths = [...new Set([row.path, row.thumb_path].filter(Boolean))];
-    const at = Date.now() + Math.random();
-    if (paths.length) writeTrash([...readTrash(), { at, paths }]);
-    pushUndo('삭제', async () => {
-      const folder_id = folders.some((f) => f.id === row.folder_id) ? row.folder_id : null;
-      must(await sb.from('items').insert({ ...row, folder_id }));
-      writeTrash(readTrash().filter((t) => t.at !== at));
-    });
-
-    document.querySelector(`.card[data-id="${row.id}"]`)?.remove();
-    items = items.filter((i) => i.id !== row.id);
-    offset = Math.max(0, offset - 1);
-    $('emptyState').classList.toggle('hidden', $('masonryGrid').children.length > 0);
+    try {
+      await removeItems([target]);
+    } catch (err) {
+      return toast(`삭제 실패: ${errorText(err)}`);
+    }
     $('detailModal').classList.add('hidden');
-    toast('삭제됨 · Ctrl+Z로 취소');
+    toast('휴지통으로 옮겼습니다 · Ctrl+Z로 취소');
   }
 
   // 항목의 값 하나를 바꾸고 취소할 수 있게 기록
@@ -922,20 +1199,19 @@
     return true;
   }
 
-  async function quickMoveItem(item) {
+  function quickMoveItem(item) {
     if (!folders.length) return toast('먼저 폴더를 만들어 주세요.');
-    const list = folders.map((f, i) => `${i + 1}. ${f.name}`).join('\n');
-    const pick = prompt(`분류할 폴더 번호 입력 (0 = 전체/미분류)\n${list}`);
-    if (pick === null) return;
-    const idx = Number(pick.trim());
-    const folder_id = idx === 0 ? null : folders[idx - 1]?.id;
-    if (idx !== 0 && !folder_id) return;
-    if (await changeItem(item, 'folder_id', folder_id, '분류')) {
+    const choose = (folder_id) => async () => {
+      if (!(await changeItem(item, 'folder_id', folder_id, '분류'))) return;
       if (activeFolderId && folder_id !== activeFolderId) {
         document.querySelector(`.card[data-id="${item.id}"]`)?.remove();
       }
       toast('분류됨');
-    }
+    };
+    openSheet('분류할 폴더', [
+      { label: '미분류', run: choose(null) },
+      ...folders.map((f) => ({ label: f.name, run: choose(f.id) }))
+    ]);
   }
 
   // Upload
@@ -1212,7 +1488,19 @@
     if (activeDetailItem && confirm('삭제할까요?')) deleteItem(activeDetailItem);
   });
 
-  $('btnCloseDetail').addEventListener('click', () => $('detailModal').classList.add('hidden'));
+  function closeDetail() {
+    document.activeElement?.blur(); // 입력 중인 값 저장
+    $('detailModal').classList.add('hidden');
+  }
+  $('btnCloseDetail').addEventListener('click', closeDetail);
+
+  const KEEP_OPEN = 'input, select, textarea, button, a, img, label, .tag-chip-word, .card-link, #tagSuggest';
+  let pressedBlank = false;
+  $('detailModal').addEventListener('pointerdown', (e) => { pressedBlank = !e.target.closest(KEEP_OPEN); });
+  $('detailModal').addEventListener('click', (e) => {
+    if (pressedBlank && !e.target.closest(KEEP_OPEN)) closeDetail();
+    pressedBlank = false;
+  });
 
   function subscribeRealtime() {
     sb.channel('mosaic-sync')
