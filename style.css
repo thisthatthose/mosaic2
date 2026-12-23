@@ -250,7 +250,8 @@ button, label.btn-primary, label.btn-secondary {
   transition: opacity 0.16s ease;
 }
 .card:hover .card-overlay { opacity: 1; }
-.card-overlay-top { display: flex; justify-content: flex-end; gap: 6px; }
+.card-overlay-top { display: flex; justify-content: space-between; gap: 6px; }
+@media (hover: none) { .card-overlay { opacity: 1; } }
 .card-overlay-bot { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; }
 .overlay-chip {
   background: rgba(255, 255, 255, 0.92);

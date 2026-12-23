@@ -1,8 +1,8 @@
-const CACHE_NAME = 'mosaic-shell-v3';
+const CACHE_NAME = 'mosaic-shell-v4';
 const SHELL_ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.json'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(SHELL_ASSETS)));
+  e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(SHELL_ASSETS.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 

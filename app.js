@@ -290,38 +290,6 @@
       img.alt = item.title || '';
       img.src = item._localUrl || await getSignedUrl(item.thumb_path || item.path);
       card.appendChild(img);
-
-      if (!item._temp) {
-        const ov = document.createElement('div');
-        ov.className = 'card-overlay';
-        const top = document.createElement('div');
-        top.className = 'card-overlay-top';
-        const moveBtn = document.createElement('button');
-        moveBtn.className = 'overlay-chip';
-        moveBtn.type = 'button';
-        moveBtn.textContent = '이동';
-        moveBtn.onclick = (e) => { e.stopPropagation(); quickMoveItem(item); };
-        top.appendChild(moveBtn);
-
-        const bot = document.createElement('div');
-        bot.className = 'card-overlay-bot';
-        const title = document.createElement('span');
-        title.className = 'overlay-title';
-        title.textContent = item.title || '';
-        bot.appendChild(title);
-        if (item.source_url) {
-          const linkA = document.createElement('a');
-          linkA.className = 'overlay-chip';
-          linkA.href = item.source_url;
-          linkA.target = '_blank';
-          linkA.rel = 'noopener noreferrer';
-          linkA.textContent = '원본 ↗';
-          linkA.onclick = (e) => e.stopPropagation();
-          bot.appendChild(linkA);
-        }
-        ov.append(top, bot);
-        card.appendChild(ov);
-      }
     } else {
       const meta = parseLinkMeta(item.source_url || item.title || '');
       const wrap = document.createElement('div');
@@ -337,10 +305,57 @@
       card.appendChild(wrap);
     }
 
+    if (!item._temp) card.appendChild(createOverlay(item));
+
     card.onclick = () => { if (!item._temp) openDetail(item); };
     if (prepend) grid.prepend(card);
     else grid.appendChild(card);
     return card;
+  }
+
+  // 카드 위 버튼: 좌측 상단 이동, 우측 상단 삭제
+  function createOverlay(item) {
+    const chip = (label, action) => {
+      const b = document.createElement('button');
+      b.className = 'overlay-chip';
+      b.type = 'button';
+      b.textContent = label;
+      b.onclick = (e) => { e.stopPropagation(); action(item); };
+      return b;
+    };
+    const ov = document.createElement('div');
+    ov.className = 'card-overlay';
+    const top = document.createElement('div');
+    top.className = 'card-overlay-top';
+    top.append(chip('이동', quickMoveItem), chip('삭제', deleteItem));
+    ov.appendChild(top);
+    if (item.kind === 'image') {
+      const bot = document.createElement('div');
+      bot.className = 'card-overlay-bot';
+      const title = document.createElement('span');
+      title.className = 'overlay-title';
+      title.textContent = item.title || '';
+      bot.appendChild(title);
+      ov.appendChild(bot);
+    }
+    return ov;
+  }
+
+  async function deleteItem(target) {
+    if (!confirm('삭제할까요?')) return;
+    const { error } = await sb.from('items').delete().eq('id', target.id);
+    if (error) return toast(`삭제 실패: ${error.message}`);
+    if (target.path) {
+      const paths = [target.path];
+      if (target.thumb_path && target.thumb_path !== target.path) paths.push(target.thumb_path);
+      await sb.storage.from(BUCKET).remove(paths);
+    }
+    document.querySelector(`.card[data-id="${target.id}"]`)?.remove();
+    items = items.filter((i) => i.id !== target.id);
+    offset = Math.max(0, offset - 1);
+    $('emptyState').classList.toggle('hidden', $('masonryGrid').children.length > 0);
+    $('detailModal').classList.add('hidden');
+    toast('삭제됨');
   }
 
   async function quickMoveItem(item) {
@@ -613,18 +628,8 @@
     toast('폴더 이동됨');
   });
 
-  $('btnDeleteItem').addEventListener('click', async () => {
-    if (!activeDetailItem || !confirm('삭제할까요?')) return;
-    const target = activeDetailItem;
-    await sb.from('items').delete().eq('id', target.id);
-    if (target.path) {
-      const paths = [target.path];
-      if (target.thumb_path && target.thumb_path !== target.path) paths.push(target.thumb_path);
-      await sb.storage.from(BUCKET).remove(paths);
-    }
-    document.querySelector(`.card[data-id="${target.id}"]`)?.remove();
-    $('detailModal').classList.add('hidden');
-    toast('삭제됨');
+  $('btnDeleteItem').addEventListener('click', () => {
+    if (activeDetailItem) deleteItem(activeDetailItem);
   });
 
   $('btnCloseDetail').addEventListener('click', () => $('detailModal').classList.add('hidden'));
