@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mosaic-shell-v6';
+const CACHE_NAME = 'mosaic-shell-v7';
 const SHELL_ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.json'];
 
 self.addEventListener('install', (e) => {

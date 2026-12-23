@@ -14,6 +14,8 @@
   let offset = 0;
   let hasMore = true;
   let isLoading = false;
+  let loadSeq = 0;
+  let sortBySize = false;
   let activeDetailItem = null;
   let pendingUrl = '';
   const signedCache = new Map();
@@ -49,7 +51,7 @@
     await resetAndLoadItems();
     subscribeRealtime();
     setupInfiniteScroll();
-    purgeTrash().catch((err) => console.warn(err));
+    purgeTrash().catch((err) => console.warn(err)).finally(() => showUsage(true));
   }
 
   // Auth
@@ -102,6 +104,7 @@
   let undoing = false;
 
   function pushUndo(label, run) {
+    allCache = null;
     undoStack.push({ label, run });
     if (undoStack.length > 50) undoStack.shift();
   }
@@ -118,6 +121,7 @@
     undoing = true;
     try {
       await action.run();
+      allCache = null;
       $('detailModal').classList.add('hidden');
       renderFolderTabs();
       await resetAndLoadItems();
@@ -149,8 +153,8 @@
     try { localStorage.setItem(trashKey(), JSON.stringify(list)); } catch {}
   }
 
-  async function purgeTrash() {
-    const due = readTrash().filter((t) => Date.now() - t.at > TRASH_TTL);
+  async function purgeTrash(ttl = TRASH_TTL) {
+    const due = readTrash().filter((t) => Date.now() - t.at >= ttl);
     for (const entry of due) {
       let failed = false;
       for (const path of entry.paths) {
@@ -268,6 +272,84 @@
     }
   });
 
+  // 검색: 제목+태그, 띄어쓰기로 나눈 단어를 모두 포함, 입력 중인 한글도 일부 일치
+  const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+  const JUNG = 'ㅏ ㅐ ㅑ ㅒ ㅓ ㅔ ㅕ ㅖ ㅗ ㅗㅏ ㅗㅐ ㅗㅣ ㅛ ㅜ ㅜㅓ ㅜㅔ ㅜㅣ ㅠ ㅡ ㅡㅣ ㅣ'.split(' ');
+  const JONG = ['', ...'ㄱ ㄲ ㄱㅅ ㄴ ㄴㅈ ㄴㅎ ㄷ ㄹ ㄹㄱ ㄹㅁ ㄹㅂ ㄹㅅ ㄹㅌ ㄹㅍ ㄹㅎ ㅁ ㅂ ㅂㅅ ㅅ ㅆ ㅇ ㅈ ㅊ ㅋ ㅌ ㅍ ㅎ'.split(' ')];
+
+  function jamo(text) {
+    return [...String(text || '').normalize('NFC').toLowerCase()].map((ch) => {
+      const n = ch.charCodeAt(0) - 0xac00;
+      if (n < 0 || n > 11171) return ch;
+      return CHO[Math.floor(n / 588)] + JUNG[Math.floor((n % 588) / 28)] + JONG[n % 28];
+    }).join('');
+  }
+
+  const words = (text) => String(text || '').split(/[\s,#]+/).filter(Boolean);
+
+  function matches(item) {
+    const fields = [item.title, ...(item.tags || [])].map(jamo);
+    return words(searchQuery).every((w) => fields.some((f) => f.includes(jamo(w))));
+  }
+
+  // 검색과 정리에 쓰는 전체 목록 (30초 동안 재사용)
+  let allCache = null;
+  async function fetchAll() {
+    if (allCache && allCache.folder === activeFolderId && Date.now() - allCache.at < 30000) return allCache.rows;
+    const folder = activeFolderId;
+    const rows = [];
+    for (let from = 0; ; from += 1000) {
+      let q = sb.from('items').select('*').order('created_at', { ascending: false }).range(from, from + 999);
+      if (folder) q = q.eq('folder_id', folder);
+      const data = must(await q);
+      rows.push(...data);
+      if (data.length < 1000) break;
+    }
+    allCache = { folder, rows, at: Date.now() };
+    return rows;
+  }
+
+  // 저장 공간: 저장소의 실제 파일 크기를 합산
+  const QUOTA = 1024 ** 3; // Supabase 무료 요금제 파일 저장소 1GB
+  async function storageUsed() {
+    let total = 0;
+    for (let offset = 0; ; offset += 1000) {
+      const data = must(await sb.storage.from(BUCKET).list(user.id, { limit: 1000, offset }));
+      total += data.reduce((sum, f) => sum + (f.metadata?.size || 0), 0);
+      if (data.length < 1000) return total;
+    }
+  }
+
+  async function showUsage(warnOnly = false) {
+    try {
+      const used = await storageUsed();
+      const percent = Math.round((used / QUOTA) * 100);
+      $('menuUsage').textContent = `저장 공간 ${Math.round(used / 1024 ** 2)}MB / 1GB (${percent}%)`;
+      if (warnOnly && percent >= 80) toast(`저장 공간 ${percent}% 사용 중 · ⋯ 메뉴에서 정리하세요`);
+    } catch (err) {
+      console.warn(err);
+      $('menuUsage').textContent = '저장 공간 확인 실패';
+    }
+  }
+
+  $('btnMoreMenu').addEventListener('click', () => showUsage());
+  $('menuSort').addEventListener('click', async () => {
+    closePopovers();
+    sortBySize = !sortBySize;
+    $('menuSort').textContent = sortBySize ? '최신순으로 보기' : '큰 파일부터 보기';
+    await resetAndLoadItems();
+  });
+  $('menuEmptyTrash').addEventListener('click', async () => {
+    closePopovers();
+    if (!confirm('삭제한 파일을 지금 비울까요? 삭제는 더 이상 취소할 수 없습니다.')) return;
+    for (let i = undoStack.length - 1; i >= 0; i--) {
+      if (undoStack[i].label === '삭제') undoStack.splice(i, 1);
+    }
+    await purgeTrash(0);
+    await showUsage();
+    toast(readTrash().length ? '일부 파일을 비우지 못했습니다.' : '비웠습니다.');
+  });
+
   // Search
   let searchTimer = null;
   $('searchInput').addEventListener('input', (e) => {
@@ -280,6 +362,8 @@
 
   // Items pagination
   async function resetAndLoadItems() {
+    loadSeq++; // 이전 검색의 늦은 응답은 버림
+    isLoading = false;
     items = [];
     offset = 0;
     hasMore = true;
@@ -290,22 +374,34 @@
   async function loadMoreItems() {
     if (isLoading || !hasMore) return;
     isLoading = true;
-    let q = sb.from('items')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .range(offset, offset + PAGE_SIZE - 1);
-    if (activeFolderId) q = q.eq('folder_id', activeFolderId);
-    if (searchQuery) q = q.ilike('title', `%${searchQuery}%`);
-
-    const { data, error } = await q;
+    const seq = loadSeq;
+    let data;
+    try {
+      if (searchQuery || sortBySize) {
+        let rows = (await fetchAll()).filter(matches);
+        if (sortBySize) rows = [...rows].sort((a, b) => (b.bytes || 0) - (a.bytes || 0));
+        data = rows.slice(offset, offset + PAGE_SIZE);
+      } else {
+        let q = sb.from('items')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .range(offset, offset + PAGE_SIZE - 1);
+        if (activeFolderId) q = q.eq('folder_id', activeFolderId);
+        data = must(await q);
+      }
+    } catch (err) {
+      console.warn(err);
+    }
+    if (seq !== loadSeq) return;
     isLoading = false;
-    if (error || !data) return;
+    if (!data) return;
 
     if (data.length < PAGE_SIZE) hasMore = false;
     offset += data.length;
     items.push(...data);
     for (const item of data) {
-      await appendCard(item);
+      const card = await appendCard(item);
+      if (seq !== loadSeq) return card.remove();
     }
     $('emptyState').classList.toggle('hidden', $('masonryGrid').children.length > 0);
   }
@@ -436,10 +532,15 @@
   // 항목의 값 하나를 바꾸고 취소할 수 있게 기록
   async function changeItem(item, field, value, label) {
     const id = item.id;
-    const previous = item[field] ?? null;
-    if (previous === value) return false;
+    const previous = item[field] ?? (field === 'tags' ? [] : null);
+    if (JSON.stringify(previous) === JSON.stringify(value)) return false;
     const { error } = await sb.from('items').update({ [field]: value }).eq('id', id);
-    if (error) { toast(`저장 실패: ${error.message}`); return false; }
+    if (error) {
+      toast(field === 'tags' && /tags/.test(error.message)
+        ? '태그를 쓰려면 Supabase에서 tags.sql을 먼저 실행하세요.'
+        : `저장 실패: ${error.message}`);
+      return false;
+    }
     item[field] = value;
     pushUndo(label, async () => {
       must(await sb.from('items').update({ [field]: previous }).eq('id', id));
@@ -557,6 +658,7 @@
       if (dbErr) throw dbErr;
 
       card.remove();
+      allCache = null;
       items.unshift(inserted);
       await appendCard(inserted, true);
       toast('저장됨');
@@ -649,6 +751,7 @@
     }).select().single();
     if (error) toast(`저장 실패: ${error.message}`);
     if (!error && data) {
+      allCache = null;
       items.unshift(data);
       await appendCard(data, true);
       $('emptyState').classList.add('hidden');
@@ -676,6 +779,7 @@
     }
     $('detailTitle').value = item.title || '';
     $('detailSourceUrl').value = item.source_url || '';
+    $('detailTags').value = (item.tags || []).join(' ');
     const sel = $('detailFolder');
     sel.innerHTML = `<option value="">전체 / 미분류</option>` +
       folders.map((f) => `<option value="${f.id}" ${item.folder_id === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('');
@@ -703,6 +807,13 @@
     toast('링크 저장됨');
   });
 
+  $('detailTags').addEventListener('change', async () => {
+    if (!activeDetailItem) return;
+    const tags = [...new Set(words($('detailTags').value))];
+    $('detailTags').value = tags.join(' ');
+    if (await changeItem(activeDetailItem, 'tags', tags, '태그 변경')) toast('태그 저장됨');
+  });
+
   $('detailFolder').addEventListener('change', async () => {
     if (!activeDetailItem) return;
     const folder_id = $('detailFolder').value || null;
@@ -726,7 +837,8 @@
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'items' }, (p) => {
         if (!document.querySelector(`.card[data-id="${p.new.id}"]`)) {
-          if (!activeFolderId || p.new.folder_id === activeFolderId) appendCard(p.new, true);
+          allCache = null;
+          if ((!activeFolderId || p.new.folder_id === activeFolderId) && matches(p.new)) appendCard(p.new, true);
         }
       })
       .subscribe();

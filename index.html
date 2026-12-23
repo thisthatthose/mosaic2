@@ -38,7 +38,7 @@
 
         <div class="bar-right">
           <div class="search-box">
-            <input id="searchInput" type="search" placeholder="검색" aria-label="검색" />
+            <input id="searchInput" type="search" placeholder="제목·태그 검색" aria-label="검색" />
           </div>
 
           <div class="add-wrap">
@@ -59,6 +59,10 @@
             <button id="btnMoreMenu" class="icon-btn" type="button" title="메뉴" aria-label="메뉴">⋯</button>
             <div id="morePopover" class="popover right hidden" role="menu">
               <button id="menuUndo" class="pop-item" type="button">취소하기 (Ctrl+Z)</button>
+              <div class="pop-divider"></div>
+              <button id="menuUsage" class="pop-item" type="button" disabled>저장 공간 확인 중</button>
+              <button id="menuSort" class="pop-item" type="button">큰 파일부터 보기</button>
+              <button id="menuEmptyTrash" class="pop-item" type="button">삭제한 파일 지금 비우기</button>
               <div class="pop-divider"></div>
               <button id="menuRenameFolder" class="pop-item" type="button">현재 폴더 이름 변경</button>
               <button id="menuDeleteFolder" class="pop-item danger" type="button">현재 폴더 삭제</button>
@@ -125,6 +129,10 @@
         <div class="field">
           <label>폴더</label>
           <select id="detailFolder"></select>
+        </div>
+        <div class="field">
+          <label>태그</label>
+          <input id="detailTags" type="text" placeholder="띄어쓰기로 구분 (자동 저장)" autocomplete="off" />
         </div>
         <div class="field">
           <label>원본 링크</label>
