@@ -180,6 +180,21 @@
     renderFolderTabs();
   }
 
+  // 단어 칸 우측 위에 수정 표시를 붙임
+  function wordBox(main, label, onEdit) {
+    const box = document.createElement('span');
+    box.className = 'word-box';
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'word-edit';
+    edit.textContent = '✎';
+    edit.title = label;
+    edit.setAttribute('aria-label', label);
+    edit.onclick = (e) => { e.stopPropagation(); onEdit(); };
+    box.append(main, edit);
+    return box;
+  }
+
   function renderFolderTabs() {
     const nav = $('folderTabs');
     nav.innerHTML = '';
@@ -194,7 +209,7 @@
       b.className = 'folder-pill' + (activeFolderId === f.id ? ' active' : '');
       b.textContent = f.name;
       b.onclick = () => selectFolder(f.id);
-      nav.appendChild(b);
+      nav.appendChild(wordBox(b, `${f.name} 폴더 이름 수정`, () => renameFolder(f.id)));
     });
 
     const cur = folders.find((f) => f.id === activeFolderId);
@@ -229,25 +244,28 @@
     }
   });
 
-  $('menuRenameFolder').addEventListener('click', async () => {
+  async function renameFolder(id) {
+    const cur = folders.find((f) => f.id === id);
+    if (!cur) return;
+    const name = prompt('새 폴더 이름', cur.name)?.trim();
+    if (!name || name === cur.name) return;
+    const oldName = cur.name;
+    const { error } = await sb.from('folders').update({ name }).eq('id', id);
+    if (error) return toast(error.code === '23505' ? '같은 이름의 폴더가 있습니다.' : `수정 실패: ${error.message}`);
+    cur.name = name;
+    renderFolderTabs();
+    pushUndo('폴더 이름 변경', async () => {
+      must(await sb.from('folders').update({ name: oldName }).eq('id', id));
+      const f = folders.find((x) => x.id === id);
+      if (f) f.name = oldName;
+    });
+    toast('폴더 이름 변경됨');
+  }
+
+  $('menuRenameFolder').addEventListener('click', () => {
     closePopovers();
     if (!activeFolderId) return toast('전체 탭은 이름을 바꿀 수 없습니다.');
-    const cur = folders.find((f) => f.id === activeFolderId);
-    const name = prompt('새 폴더 이름', cur?.name || '');
-    if (!name?.trim()) return;
-    const id = activeFolderId;
-    const oldName = cur.name;
-    const { error } = await sb.from('folders').update({ name: name.trim() }).eq('id', id);
-    if (!error) {
-      pushUndo('폴더 이름 변경', async () => {
-        must(await sb.from('folders').update({ name: oldName }).eq('id', id));
-        const f = folders.find((x) => x.id === id);
-        if (f) f.name = oldName;
-      });
-      cur.name = name.trim();
-      renderFolderTabs();
-      toast('폴더 이름 변경됨');
-    }
+    renameFolder(activeFolderId);
   });
 
   $('menuDeleteFolder').addEventListener('click', async () => {
@@ -407,7 +425,9 @@
         b.textContent = `${rank === 2 ? '혹시 ' : ''}${tag} · ${count}`;
         b.onmousedown = (e) => e.preventDefault(); // 입력창 포커스 유지
         b.onclick = () => useTag(tag);
-        box.appendChild(b);
+        const wrapped = wordBox(b, `${tag} 태그 수정`, () => renameTag(tag));
+        wrapped.lastChild.onmousedown = (e) => e.preventDefault();
+        box.appendChild(wrapped);
       });
   }
 
@@ -422,7 +442,7 @@
   $('detailTags').addEventListener('input', suggestTags);
   $('detailTags').addEventListener('blur', () => { $('tagSuggest').innerHTML = ''; });
   $('detailTags').addEventListener('keydown', (e) => {
-    const list = [...$('tagSuggest').children];
+    const list = [...$('tagSuggest').querySelectorAll('.tag-suggestion')];
     if (e.isComposing || !list.length) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -433,6 +453,81 @@
       list[picked].click();
     }
   });
+
+  // 태그 이름 수정: 그 태그가 붙은 모든 자료에 반영
+  let tagSave = Promise.resolve();
+  let renaming = false;
+
+  function renderTagChips() {
+    const box = $('tagChips');
+    box.innerHTML = '';
+    (activeDetailItem?.tags || []).forEach((tag) => {
+      const chip = document.createElement('span');
+      chip.className = 'tag-chip-word';
+      chip.textContent = tag;
+      box.appendChild(wordBox(chip, `${tag} 태그 수정`, () => renameTag(tag)));
+    });
+  }
+
+  async function renameTag(oldTag) {
+    if (renaming) return;
+    renaming = true;
+    try {
+      await tagSave;
+      // 입력하다 만 글자는 태그로 저장하지 않음
+      $('detailTags').value = (activeDetailItem?.tags || []).join(' ');
+      $('tagSuggest').innerHTML = '';
+      const typed = words(prompt(`'${oldTag}' 태그를 무엇으로 바꿀까요?\n이 태그가 붙은 모든 자료에 반영됩니다.`, oldTag));
+      if (!typed.length) return;
+      if (typed.length > 1) return toast('태그는 띄어쓰기 없이 한 단어로 입력하세요.');
+      const next = typed[0].normalize('NFC');
+      if (next === oldTag) return;
+      if (knownTags.has(next) && !confirm(`'${next}' 태그가 이미 있습니다. 하나로 합칠까요?`)) return;
+
+      const rows = [];
+      for (let from = 0; ; from += 1000) {
+        const data = must(await sb.from('items').select('id,tags').contains('tags', [oldTag]).range(from, from + 999));
+        rows.push(...data);
+        if (data.length < 1000) break;
+      }
+
+      const done = [];
+      const apply = (id, tags) => {
+        if (activeDetailItem?.id === id) activeDetailItem.tags = tags;
+        const loaded = items.find((i) => i.id === id);
+        if (loaded) loaded.tags = tags;
+      };
+      try {
+        for (const row of rows) {
+          const tags = [...new Set(row.tags.map((t) => (t === oldTag ? next : t)))];
+          must(await sb.from('items').update({ tags }).eq('id', row.id));
+          done.push(row);
+          apply(row.id, tags);
+        }
+      } finally {
+        // 중간에 실패해도 바뀐 것까지는 취소할 수 있게 기록
+        if (done.length) {
+          pushUndo('태그 이름 변경', async () => {
+            for (const row of done) {
+              must(await sb.from('items').update({ tags: row.tags }).eq('id', row.id));
+              apply(row.id, row.tags);
+            }
+          });
+        }
+        allCache = null;
+        await loadTags();
+        $('detailTags').value = (activeDetailItem?.tags || []).join(' ');
+        renderTagChips();
+      }
+      if (searchQuery) await resetAndLoadItems();
+      toast(`태그 ${done.length}개 자료에서 수정됨`);
+    } catch (err) {
+      console.error(err);
+      toast(`수정 실패: ${err.message || err}`);
+    } finally {
+      renaming = false;
+    }
+  }
 
   // 다운로드 · 일괄 삭제
   let manageBusy = false;
@@ -1059,6 +1154,7 @@
     $('detailSourceUrl').value = item.source_url || '';
     $('detailTags').value = (item.tags || []).join(' ');
     $('tagSuggest').innerHTML = '';
+    renderTagChips();
     loadTags().catch(() => {});
     const sel = $('detailFolder');
     sel.innerHTML = `<option value="">전체 / 미분류</option>` +
@@ -1087,7 +1183,8 @@
     toast('링크 저장됨');
   });
 
-  $('detailTags').addEventListener('change', async () => {
+  $('detailTags').addEventListener('change', () => { tagSave = saveTags(); });
+  async function saveTags() {
     if (!activeDetailItem) return;
     // 대소문자만 다른 태그는 기존 표기를 사용
     const existing = new Map([...knownTags.keys()].map((t) => [t.toLowerCase(), t]));
@@ -1096,9 +1193,10 @@
     $('detailTags').value = tags.join(' ');
     if (await changeItem(activeDetailItem, 'tags', tags, '태그 변경')) {
       toast('태그 저장됨');
+      renderTagChips();
       loadTags().catch(() => {});
     }
-  });
+  }
 
   $('detailFolder').addEventListener('change', async () => {
     if (!activeDetailItem) return;

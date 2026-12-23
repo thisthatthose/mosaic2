@@ -124,7 +124,8 @@ button, label.btn-primary, label.btn-secondary {
 .folder-pills {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 10px;
+  padding: 8px 8px 4px 2px;
   overflow-x: auto;
   scrollbar-width: none;
   max-width: 44vw;
@@ -266,6 +267,12 @@ button, label.btn-primary, label.btn-secondary {
 .tag-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag-suggestion { font-size: 0.74rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .tag-suggestion.active, .tag-suggestion:hover { background: var(--ink); color: #fff; }
+.word-box { position: relative; display: inline-flex; flex: none; }
+.word-box > :first-child { white-space: nowrap; }
+.word-edit { position: absolute; top: -7px; right: -7px; width: 17px; height: 17px; padding: 0; display: grid; place-items: center; font-size: 0.62rem; line-height: 1; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.word-edit:hover { color: var(--ink); border-color: var(--ink); }
+.tag-suggest:not(:empty) { padding: 7px 7px 0 0; gap: 11px; }
+.tag-chip-word { font-size: 0.74rem; padding: 4px 11px; border-radius: 999px; background: var(--surface-soft); border: 1px solid var(--line); }
 .overlay-title {
   color: #fff;
   font-size: 0.76rem;
