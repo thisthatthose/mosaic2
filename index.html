@@ -145,30 +145,27 @@
     <div class="detail-sheet">
       <button id="btnCloseDetail" class="detail-close" type="button" aria-label="닫기">✕</button>
       <div id="detailMedia" class="detail-media"></div>
-      <aside class="detail-panel">
-        <div class="field">
-          <label>제목</label>
-          <input id="detailTitle" type="text" placeholder="제목 없음 (자동 저장)" />
+      <aside class="detail-panel detail-compact">
+        <div class="detail-row">
+          <span class="detail-row-label">폴더</span>
+          <div id="detailFolderChips" class="pill-group"></div>
         </div>
-        <div class="field">
-          <label>폴더</label>
-          <select id="detailFolder"></select>
+        <div class="detail-row">
+          <span class="detail-row-label">태그</span>
+          <div class="detail-tag-area">
+            <input id="detailTags" type="text" placeholder="태그 입력 후 엔터/띄어쓰기" autocomplete="off" />
+            <div id="tagSuggest" class="tag-suggest"></div>
+            <div id="tagChips" class="pill-group"></div>
+          </div>
         </div>
-        <div class="field">
-          <label>태그</label>
-          <div id="tagChips" class="tag-suggest"></div>
-          <input id="detailTags" type="text" placeholder="띄어쓰기로 구분 (자동 저장)" autocomplete="off" />
-          <div id="tagSuggest" class="tag-suggest"></div>
-        </div>
-        <div class="field">
-          <label>원본 링크</label>
-          <input id="detailSourceUrl" type="url" placeholder="https://... (자동 저장)" />
-          <a id="detailOpenLink" href="#" target="_blank" rel="noopener noreferrer" class="open-link hidden">원본 링크 열기 ↗</a>
+        <div class="detail-row">
+          <span class="detail-row-label">원본링크</span>
+          <div class="detail-link-area">
+            <input id="detailSourceUrl" type="url" placeholder="https://... (자동 저장)" />
+            <a id="detailOpenLink" href="#" target="_blank" rel="noopener noreferrer" class="open-link hidden">열기 ↗</a>
+          </div>
         </div>
         <div id="detailMeta" class="meta-line"></div>
-        <div class="detail-footer">
-          <button id="btnDeleteItem" class="btn-danger" type="button">삭제</button>
-        </div>
       </aside>
     </div>
   </div>

@@ -11,6 +11,7 @@
   let activeFolderId = null;
   let searchQuery = '';
   let untaggedFilter = false;
+  const selectedTagFilters = new Set();
   let items = [];
   let offset = 0;
   let hasMore = true;
@@ -313,45 +314,37 @@
     if (!pop) return;
     pop.innerHTML = '';
     const tagSet = new Set();
+    if (typeof knownTags !== 'undefined' && knownTags instanceof Map) {
+      knownTags.forEach((_, t) => { if (t) tagSet.add(t); });
+    }
     if (typeof items !== 'undefined' && Array.isArray(items)) {
       items.forEach((it) => {
         if (Array.isArray(it.tags)) it.tags.forEach((t) => { if (t) tagSet.add(t); });
       });
     }
-    if (typeof allTags !== 'undefined' && Array.isArray(allTags)) {
-      allTags.forEach((t) => { if (t) tagSet.add(t); });
-    }
     const sorted = [...tagSet].sort((a, b) => a.localeCompare(b, 'ko'));
-    if (!sorted.length) {
-      const empty = document.createElement('div');
-      empty.className = 'pop-item';
-      empty.style.opacity = '0.6';
-      empty.textContent = '저장된 태그가 없습니다';
-      pop.appendChild(empty);
-      return;
+
+    if (untaggedFilter || selectedTagFilters.size > 0) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'pop-tag-chip clear-chip';
+      clearBtn.textContent = '해제';
+      clearBtn.onclick = () => {
+        untaggedFilter = false;
+        selectedTagFilters.clear();
+        renderTagPopover();
+        resetAndLoadItems();
+      };
+      pop.appendChild(clearBtn);
     }
-    const clearBtn = document.createElement('button');
-    clearBtn.type = 'button';
-    clearBtn.className = 'pop-item';
-    clearBtn.textContent = '태그 필터 해제';
-    clearBtn.onclick = () => {
-      untaggedFilter = false;
-      $('searchInput').value = '';
-      searchQuery = '';
-      closePopovers();
-      resetAndLoadItems();
-    };
-    pop.appendChild(clearBtn);
 
     const untaggedBtn = document.createElement('button');
     untaggedBtn.type = 'button';
-    untaggedBtn.className = 'pop-item' + (untaggedFilter ? ' active' : '');
-    untaggedBtn.textContent = '미지정 (태그 없음)';
+    untaggedBtn.className = 'pop-tag-chip' + (untaggedFilter ? ' active' : '');
+    untaggedBtn.textContent = '미지정';
     untaggedBtn.onclick = () => {
-      untaggedFilter = true;
-      $('searchInput').value = '';
-      searchQuery = '';
-      closePopovers();
+      untaggedFilter = !untaggedFilter;
+      renderTagPopover();
       resetAndLoadItems();
     };
     pop.appendChild(untaggedBtn);
@@ -359,13 +352,12 @@
     sorted.forEach((tag) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'pop-item';
-      b.textContent = '#' + tag;
+      b.className = 'pop-tag-chip' + (selectedTagFilters.has(tag) ? ' active' : '');
+      b.textContent = tag;
       b.onclick = () => {
-        untaggedFilter = false;
-        $('searchInput').value = tag;
-        searchQuery = tag;
-        closePopovers();
+        if (selectedTagFilters.has(tag)) selectedTagFilters.delete(tag);
+        else selectedTagFilters.add(tag);
+        renderTagPopover();
         resetAndLoadItems();
       };
       pop.appendChild(b);
@@ -501,11 +493,18 @@
   const words = (text) => String(text || '').split(/[\s,#]+/).filter(Boolean);
 
   function matches(item) {
-    if (untaggedFilter && Array.isArray(item.tags) && item.tags.length > 0) return false;
+    const itemTags = Array.isArray(item.tags) ? item.tags.filter(Boolean) : [];
+    const hasTagFilters = untaggedFilter || selectedTagFilters.size > 0;
+    if (hasTagFilters) {
+      const isUntagged = itemTags.length === 0;
+      const matchesUntagged = untaggedFilter && isUntagged;
+      const matchesSelected = selectedTagFilters.size > 0 && [...selectedTagFilters].some((t) => itemTags.includes(t));
+      if (!matchesUntagged && !matchesSelected) return false;
+    }
     const qs = words(searchQuery);
     if (!qs.length) return true;
     const titleRaw = String(item.title || '').normalize('NFC').toLowerCase();
-    const tagsRaw = (item.tags || []).map((t) => String(t || '').normalize('NFC').toLowerCase());
+    const tagsRaw = itemTags.map((t) => String(t || '').normalize('NFC').toLowerCase());
     const combinedRaw = [titleRaw, ...tagsRaw].join(' ');
     const combinedJamo = jamo(combinedRaw);
     const fieldsJamo = [titleRaw, ...tagsRaw].map(jamo);
@@ -1233,7 +1232,7 @@
     const seq = loadSeq;
     let data;
     try {
-      if (searchQuery || untaggedFilter || sortMode !== 'newest') {
+      if (searchQuery || untaggedFilter || selectedTagFilters.size > 0 || sortMode !== 'newest') {
         let rows = (await fetchAll()).filter(matches);
         if (SORTERS[sortMode]) rows = [...rows].sort(SORTERS[sortMode]);
         data = rows.slice(offset, offset + PAGE_SIZE);
@@ -1657,15 +1656,12 @@
         <div class="card-link-domain">${escapeHtml(meta.host)}</div>
       </div>`;
     }
-    $('detailTitle').value = item.title || '';
     $('detailSourceUrl').value = item.source_url || '';
     $('detailTags').value = (item.tags || []).join(' ');
     $('tagSuggest').innerHTML = '';
-    renderTagChips();
-    loadTags().catch(() => {});
-    const sel = $('detailFolder');
-    sel.innerHTML = `<option value="">전체 / 미분류</option>` +
-      folders.map((f) => `<option value="${f.id}" ${item.folder_id === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('');
+    renderDetailFolderChips();
+    renderDetailTagChips();
+    loadTags().then(() => { if (activeDetailItem) renderDetailTagChips(); }).catch(() => {});
     const openA = $('detailOpenLink');
     if (item.source_url) { openA.href = item.source_url; openA.classList.remove('hidden'); }
     else openA.classList.add('hidden');
@@ -1673,12 +1669,105 @@
     $('detailModal').classList.remove('hidden');
   }
 
-  $('detailTitle').addEventListener('change', async () => {
-    if (!activeDetailItem) return;
-    const title = $('detailTitle').value.trim() || null;
-    // 제목 열은 비울 수 없으므로 빈 문자열로 저장
-    if (await changeItem(activeDetailItem, 'title', title || '', '제목 변경')) toast('제목 저장됨');
-  });
+  function renderDetailFolderChips() {
+    const box = $('detailFolderChips');
+    if (!box || !activeDetailItem) return;
+    box.innerHTML = '';
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'pill-chip add-chip';
+    addBtn.textContent = '+폴더';
+    addBtn.onclick = async () => {
+      const name = prompt('새 폴더 이름');
+      if (!name?.trim()) return;
+      const { data, error } = await sb.from('folders').insert({ user_id: user.id, name: name.trim() }).select().single();
+      if (error) return toast(`저장 실패: ${error.message}`);
+      if (data) {
+        folders.push(data);
+        renderFolderTabs();
+        if (await changeItem(activeDetailItem, 'folder_id', data.id, '분류')) {
+          renderDetailFolderChips();
+          toast('폴더 생성 및 분류됨');
+        }
+      }
+    };
+    box.appendChild(addBtn);
+
+    const unsBtn = document.createElement('button');
+    unsBtn.type = 'button';
+    unsBtn.className = 'pill-chip' + (!activeDetailItem.folder_id ? ' active' : '');
+    unsBtn.textContent = '미분류';
+    unsBtn.onclick = async () => {
+      if (!(await changeItem(activeDetailItem, 'folder_id', null, '분류'))) return;
+      renderDetailFolderChips();
+      if (activeFolderId && activeFolderId !== '__unsorted__') {
+        document.querySelector(`.card[data-id="${activeDetailItem.id}"]`)?.remove();
+      }
+      toast('미분류로 이동됨');
+    };
+    box.appendChild(unsBtn);
+
+    folders.forEach((f) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pill-chip' + (activeDetailItem.folder_id === f.id ? ' active' : '');
+      b.textContent = f.name;
+      b.onclick = async () => {
+        if (!(await changeItem(activeDetailItem, 'folder_id', f.id, '분류'))) return;
+        renderDetailFolderChips();
+        if (activeFolderId && activeFolderId !== f.id) {
+          document.querySelector(`.card[data-id="${activeDetailItem.id}"]`)?.remove();
+        }
+        toast('분류됨');
+      };
+      box.appendChild(b);
+    });
+  }
+
+  function renderDetailTagChips() {
+    const box = $('tagChips');
+    if (!box || !activeDetailItem) return;
+    box.innerHTML = '';
+    const current = new Set(Array.isArray(activeDetailItem.tags) ? activeDetailItem.tags.filter(Boolean) : []);
+    const allSet = new Set(current);
+    if (typeof knownTags !== 'undefined' && knownTags instanceof Map) {
+      knownTags.forEach((_, t) => { if (t) allSet.add(t); });
+    }
+    const sorted = [...allSet].sort((a, b) => a.localeCompare(b, 'ko'));
+
+    const unsBtn = document.createElement('button');
+    unsBtn.type = 'button';
+    unsBtn.className = 'pill-chip unassigned' + (current.size === 0 ? ' active' : '');
+    unsBtn.textContent = '미지정';
+    unsBtn.onclick = async () => {
+      if (await changeItem(activeDetailItem, 'tags', [], '태그 변경')) {
+        $('detailTags').value = '';
+        renderDetailTagChips();
+        toast('태그 해제됨');
+      }
+    };
+    box.appendChild(unsBtn);
+
+    sorted.forEach((tag) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pill-chip' + (current.has(tag) ? ' active' : '');
+      b.textContent = tag;
+      b.onclick = async () => {
+        const next = new Set(current);
+        if (next.has(tag)) next.delete(tag);
+        else next.add(tag);
+        const arr = [...next];
+        if (await changeItem(activeDetailItem, 'tags', arr, '태그 변경')) {
+          $('detailTags').value = arr.join(' ');
+          renderDetailTagChips();
+          toast('태그 저장됨');
+        }
+      };
+      box.appendChild(b);
+    });
+  }
 
   $('detailSourceUrl').addEventListener('change', async () => {
     if (!activeDetailItem) return;
@@ -1700,24 +1789,12 @@
     $('detailTags').value = tags.join(' ');
     if (await changeItem(activeDetailItem, 'tags', tags, '태그 변경')) {
       toast('태그 저장됨');
-      renderTagChips();
+      renderDetailTagChips();
       loadTags().catch(() => {});
     }
   }
 
-  $('detailFolder').addEventListener('change', async () => {
-    if (!activeDetailItem) return;
-    const folder_id = $('detailFolder').value || null;
-    if (!(await changeItem(activeDetailItem, 'folder_id', folder_id, '분류'))) return;
-    if (activeFolderId && folder_id !== activeFolderId) {
-      document.querySelector(`.card[data-id="${activeDetailItem.id}"]`)?.remove();
-    }
-    toast('분류됨');
-  });
 
-  $('btnDeleteItem').addEventListener('click', () => {
-    if (activeDetailItem && confirm('삭제할까요?')) deleteItem(activeDetailItem);
-  });
 
   function closeDetail() {
     document.activeElement?.blur(); // 입력 중인 값 저장

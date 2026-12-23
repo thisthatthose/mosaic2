@@ -559,3 +559,127 @@ button, label.btn-primary, label.btn-secondary {
   justify-content: flex-end;
   align-items: flex-end;
 }
+
+/* --- v5: Pill buttons & compact detail panel --- */
+.detail-panel.detail-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.detail-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.detail-row-label {
+  flex: 0 0 56px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #52525B;
+  padding-top: 6px;
+}
+.pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.pill-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid rgba(24, 24, 27, 0.16);
+  background: #fff;
+  color: #18181B;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.pill-chip:hover {
+  background: rgba(24, 24, 27, 0.06);
+}
+.pill-chip.active {
+  background: #18181B;
+  color: #fff;
+  border-color: #18181B;
+}
+.pill-chip.add-chip {
+  border-style: dashed;
+  color: #52525B;
+}
+.pill-chip.unassigned {
+  color: #71717A;
+  background: #F4F4F5;
+}
+.pill-chip.unassigned.active {
+  background: #18181B;
+  color: #fff;
+}
+.detail-tag-area,
+.detail-link-area {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.detail-link-area {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.detail-link-area input {
+  flex: 1;
+  min-width: 0;
+}
+.detail-link-area .open-link {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  margin-top: 0;
+}
+
+/* Search tag popover as wrap of pill chips */
+#tagPopover {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px;
+  max-width: 280px;
+  min-width: 200px;
+}
+#tagPopover.hidden {
+  display: none !important;
+}
+#tagPopover .pop-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: auto;
+  padding: 5px 11px;
+  border-radius: 9999px;
+  border: 1px solid rgba(24, 24, 27, 0.16);
+  background: #fff;
+  color: #18181B;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#tagPopover .pop-tag-chip:hover {
+  background: rgba(24, 24, 27, 0.06);
+}
+#tagPopover .pop-tag-chip.active {
+  background: #18181B;
+  color: #fff;
+  border-color: #18181B;
+}
+#tagPopover .pop-tag-chip.clear-chip {
+  border-style: dashed;
+  color: #52525B;
+}
