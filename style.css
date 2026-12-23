@@ -540,8 +540,22 @@ button, label.btn-primary, label.btn-secondary {
 .popover.align-left {
   left: 0 !important;
   right: auto !important;
+  text-align: left;
+}
+.popover.align-left .pop-item,
+.popover.align-left .pop-label {
+  text-align: left;
+  justify-content: flex-start;
+  align-items: flex-start;
 }
 .popover.align-right {
   right: 0 !important;
   left: auto !important;
+  text-align: right;
+}
+.popover.align-right .pop-item,
+.popover.align-right .pop-label {
+  text-align: right;
+  justify-content: flex-end;
+  align-items: flex-end;
 }
