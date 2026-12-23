@@ -174,8 +174,23 @@
     <span id="selectCount"></span>
     <button id="btnSelAll" class="btn-secondary" type="button">전체 선택</button>
     <button id="btnSelMove" class="btn-secondary" type="button">분류</button>
+    <button id="btnSelTag" class="btn-secondary" type="button">태그</button>
     <button id="btnSelDelete" class="btn-danger" type="button">삭제</button>
     <button id="btnSelCancel" class="btn-secondary" type="button">취소</button>
+  </div>
+
+  <div id="bulkTagModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head"><h3 id="bulkTitle">태그 수정</h3></div>
+      <p class="muted">뺄 태그를 누르세요.</p>
+      <div id="bulkTags" class="tag-suggest"></div>
+      <input id="bulkInput" type="text" placeholder="추가할 태그 (띄어쓰기로 구분)" autocomplete="off" />
+      <div id="bulkSuggest" class="tag-suggest"></div>
+      <div class="modal-actions">
+        <button id="btnBulkCancel" class="btn-secondary" type="button">취소</button>
+        <button id="btnBulkApply" class="btn-primary" type="button">적용</button>
+      </div>
+    </div>
   </div>
 
   <div id="trashModal" class="modal hidden" role="dialog" aria-modal="true">

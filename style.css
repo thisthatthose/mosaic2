@@ -472,3 +472,5 @@ button, label.btn-primary, label.btn-secondary {
 .trash-row { display: flex; align-items: center; gap: 10px; }
 .trash-thumb { width: 48px; height: 48px; flex: none; border-radius: 8px; object-fit: cover; background: var(--surface-soft); display: grid; place-items: center; font-size: 0.6rem; }
 .trash-title { flex: 1; min-width: 0; font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-suggestion.removing { background: var(--danger); border-color: var(--danger); color: #fff; text-decoration: line-through; }
+#bulkTags { max-height: 30dvh; overflow-y: auto; }

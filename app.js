@@ -882,6 +882,7 @@
     $('selectCount').textContent = `${selected.size}개 선택`;
     $('btnSelMove').disabled = !selected.size;
     $('btnSelDelete').disabled = !selected.size;
+    $('btnSelTag').disabled = !selected.size;
   }
 
   function startSelection(id) {
@@ -968,8 +969,102 @@
     ]);
   });
 
+  // 선택한 자료의 태그 일괄 수정
+  const bulkRemove = new Set();
+  const closeBulkTag = () => $('bulkTagModal').classList.add('hidden');
+
+  function suggestBulkTags() {
+    const box = $('bulkSuggest');
+    box.innerHTML = '';
+    const word = jamo($('bulkInput').value.split(/[\s,]+/).pop().replace(/^#/, ''));
+    if (!word) return;
+    const entered = new Set(words($('bulkInput').value));
+    [...knownTags]
+      .filter(([tag]) => !entered.has(tag) && jamo(tag).includes(word))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .forEach(([tag]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'tag-suggestion';
+        b.textContent = tag;
+        b.onclick = () => {
+          const input = $('bulkInput');
+          input.value = `${input.value.replace(/[^\s,]*$/, '')}${tag} `;
+          box.innerHTML = '';
+          input.focus();
+        };
+        box.appendChild(b);
+      });
+  }
+  $('bulkInput').addEventListener('input', suggestBulkTags);
+
+  $('btnSelTag').addEventListener('click', () => selectionJob(async () => {
+    await loadTags();
+    const rows = (await viewRows()).filter((r) => selected.has(r.id));
+    const counts = new Map();
+    rows.forEach((r) => (r.tags || []).forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
+    bulkRemove.clear();
+    $('bulkTitle').textContent = `${rows.length}개 태그 수정`;
+    $('bulkInput').value = '';
+    $('bulkSuggest').innerHTML = '';
+    const box = $('bulkTags');
+    box.innerHTML = counts.size ? '' : '<p class="muted">붙어 있는 태그가 없습니다.</p>';
+    [...counts].sort((a, b) => b[1] - a[1]).forEach(([tag, count]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tag-suggestion';
+      b.textContent = `${tag} · ${count}`;
+      b.setAttribute('aria-pressed', 'false');
+      b.onclick = () => {
+        const on = !bulkRemove.delete(tag);
+        if (on) bulkRemove.add(tag);
+        b.classList.toggle('removing', on);
+        b.setAttribute('aria-pressed', String(on));
+      };
+      box.appendChild(b);
+    });
+    $('bulkTagModal').classList.remove('hidden');
+  }));
+
+  $('btnBulkCancel').addEventListener('click', closeBulkTag);
+  $('bulkTagModal').addEventListener('click', (e) => { if (e.target === $('bulkTagModal')) closeBulkTag(); });
+  $('bulkInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) $('btnBulkApply').click();
+  });
+
+  $('btnBulkApply').addEventListener('click', () => selectionJob(async () => {
+    const existing = new Map([...knownTags.keys()].map((t) => [t.toLowerCase(), t]));
+    const add = words($('bulkInput').value).map((t) => existing.get(t.toLowerCase()) || t.normalize('NFC'));
+    if (!add.length && !bulkRemove.size) return closeBulkTag();
+    const rows = (await viewRows()).filter((r) => selected.has(r.id));
+    const done = [];
+    try {
+      for (const row of rows) {
+        const before = row.tags || [];
+        // 새로 입력한 태그는 빼기로 표시했더라도 붙임
+        const tags = [...new Set([...before.filter((t) => !bulkRemove.has(t)), ...add])];
+        if (JSON.stringify(tags) === JSON.stringify(before)) continue;
+        must(await sb.from('items').update({ tags }).eq('id', row.id));
+        done.push({ id: row.id, tags: before });
+      }
+    } finally {
+      // 중간에 실패해도 바뀐 것까지는 취소할 수 있게 기록
+      if (done.length) {
+        pushUndo('태그 일괄 수정', async () => {
+          for (const row of done) must(await sb.from('items').update({ tags: row.tags }).eq('id', row.id));
+        });
+      }
+    }
+    closeBulkTag();
+    endSelection();
+    await resetAndLoadItems();
+    toast(`${done.length}개 태그 수정됨 · Ctrl+Z로 취소`);
+  }));
+
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (!$('bulkTagModal').classList.contains('hidden')) return closeBulkTag();
     if (!$('actionSheet').classList.contains('hidden')) return closeSheet();
     if (selectMode) endSelection();
   });
