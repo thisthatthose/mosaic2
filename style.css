@@ -263,6 +263,9 @@ button, label.btn-primary, label.btn-secondary {
   text-decoration: none;
 }
 .overlay-chip.delete { background: rgba(220, 38, 38, 0.72); color: #fff; }
+.tag-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-suggestion { font-size: 0.74rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.tag-suggestion.active, .tag-suggestion:hover { background: var(--ink); color: #fff; }
 .overlay-title {
   color: #fff;
   font-size: 0.76rem;

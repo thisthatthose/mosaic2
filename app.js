@@ -157,13 +157,16 @@
     const due = readTrash().filter((t) => Date.now() - t.at >= ttl);
     for (const entry of due) {
       let failed = false;
-      for (const path of entry.paths) {
+      for (let i = 0; i < entry.paths.length; i += 100) {
+        const chunk = entry.paths.slice(i, i + 100);
         // 다시 저장했거나 복구한 항목이 쓰는 파일은 지우지 않음
         const results = await Promise.all(['path', 'thumb_path'].map((column) =>
-          sb.from('items').select('id').eq(column, path).limit(1)));
+          sb.from('items').select(column).in(column, chunk)));
         if (results.some((r) => r.error)) { failed = true; continue; }
-        if (results.some((r) => r.data.length)) continue;
-        const { error } = await sb.storage.from(BUCKET).remove([path]);
+        const used = new Set(results.flatMap((r) => r.data.flatMap((row) => Object.values(row))));
+        const unused = chunk.filter((path) => !used.has(path));
+        if (!unused.length) continue;
+        const { error } = await sb.storage.from(BUCKET).remove(unused);
         if (error) failed = true;
       }
       if (!failed) writeTrash(readTrash().filter((t) => t.at !== entry.at));
@@ -349,6 +352,281 @@
     await showUsage();
     toast(readTrash().length ? '일부 파일을 비우지 못했습니다.' : '비웠습니다.');
   });
+
+  // 태그 추천
+  let knownTags = new Map(); // 태그 → 사용 횟수
+
+  async function loadTags() {
+    const counts = new Map();
+    for (let from = 0; ; from += 1000) {
+      const data = must(await sb.from('items').select('tags').range(from, from + 999));
+      data.forEach((r) => (r.tags || []).forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
+      if (data.length < 1000) break;
+    }
+    knownTags = counts;
+  }
+
+  // 글자 몇 개가 다른지 (자모 기준)
+  function distance(a, b) {
+    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) {
+        next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      row = next;
+    }
+    return row[b.length];
+  }
+
+  const currentWord = () => $('detailTags').value.split(/[\s,]+/).pop().replace(/^#/, '');
+  let picked = -1;
+
+  function suggestTags() {
+    const box = $('tagSuggest');
+    box.innerHTML = '';
+    picked = -1;
+    const word = jamo(currentWord());
+    if (!word) return;
+    const entered = new Set(words($('detailTags').value).slice(0, -1));
+    [...knownTags]
+      .filter(([tag]) => !entered.has(tag) && tag !== currentWord())
+      .map(([tag, count]) => {
+        const j = jamo(tag);
+        const rank = j.startsWith(word) ? 0 : j.includes(word) ? 1
+          : word.length >= 4 && distance(word, j) <= (word.length >= 7 ? 2 : 1) ? 2 : 3; // 3 = 무관
+        return { tag, count, rank };
+      })
+      .filter((s) => s.rank < 3)
+      .sort((a, b) => a.rank - b.rank || b.count - a.count)
+      .slice(0, 8)
+      .forEach(({ tag, count, rank }) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'tag-suggestion';
+        b.textContent = `${rank === 2 ? '혹시 ' : ''}${tag} · ${count}`;
+        b.onmousedown = (e) => e.preventDefault(); // 입력창 포커스 유지
+        b.onclick = () => useTag(tag);
+        box.appendChild(b);
+      });
+  }
+
+  function useTag(tag) {
+    const input = $('detailTags');
+    const head = input.value.replace(/[^\s,]*$/, '');
+    input.value = `${head}${tag} `;
+    suggestTags();
+    input.focus();
+  }
+
+  $('detailTags').addEventListener('input', suggestTags);
+  $('detailTags').addEventListener('blur', () => { $('tagSuggest').innerHTML = ''; });
+  $('detailTags').addEventListener('keydown', (e) => {
+    const list = [...$('tagSuggest').children];
+    if (e.isComposing || !list.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      picked = (picked + (e.key === 'ArrowDown' ? 1 : list.length - (picked < 0 ? 0 : 1))) % list.length;
+      list.forEach((b, i) => b.classList.toggle('active', i === picked));
+    } else if (e.key === 'Enter' && picked >= 0) {
+      e.preventDefault();
+      list[picked].click();
+    }
+  });
+
+  // 다운로드 · 일괄 삭제
+  let manageBusy = false;
+  const UNSORTED = '미분류';
+  const folderName = (id) => folders.find((f) => f.id === id)?.name || UNSORTED;
+  const chunks = (list, size = 100) =>
+    Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
+
+  async function selection() {
+    allCache = null;
+    const current = activeFolderId;
+    activeFolderId = null;
+    let rows;
+    try { rows = await fetchAll(); } finally { activeFolderId = current; allCache = null; }
+    const [type, ...rest] = $('manageScope').value.split(':');
+    const value = rest.join(':');
+    if (type === 'folder') rows = rows.filter((r) => r.folder_id === value);
+    if (type === 'unsorted') rows = rows.filter((r) => !r.folder_id);
+    if (type === 'tag') rows = rows.filter((r) => (r.tags || []).includes(value));
+    return { type, value, rows };
+  }
+
+  async function describeSelection() {
+    const { type, rows } = await selection();
+    const size = rows.reduce((sum, r) => sum + (r.bytes || 0), 0);
+    $('manageInfo').textContent = `${rows.length}개 · 원본 약 ${(size / 1024 ** 2).toFixed(1)}MB`;
+    $('btnBulkDelete').classList.toggle('hidden', type === 'all' || type === 'unsorted');
+    $('btnBulkDelete').textContent = type === 'folder' ? '폴더와 안의 자료 삭제' : '이 태그의 자료 삭제';
+  }
+
+  async function withManageLock(job) {
+    if (manageBusy) return;
+    manageBusy = true;
+    ['manageScope', 'btnZip', 'btnBulkDelete'].forEach((id) => { $(id).disabled = true; });
+    try {
+      await job();
+    } catch (err) {
+      console.error(err);
+      $('manageInfo').textContent = `실패: ${err.message || err}`;
+    } finally {
+      manageBusy = false;
+      ['manageScope', 'btnZip', 'btnBulkDelete'].forEach((id) => { $(id).disabled = false; });
+    }
+  }
+
+  $('menuManage').addEventListener('click', async () => {
+    closePopovers();
+    try {
+      await loadTags().catch(() => { knownTags = new Map(); });
+      const option = (value, label) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
+      $('manageScope').innerHTML = option('all', '전체') + option('unsorted', UNSORTED) +
+        folders.map((f) => option(`folder:${f.id}`, `폴더: ${f.name}`)).join('') +
+        [...knownTags.keys()].sort().map((t) => option(`tag:${t}`, `태그: ${t}`)).join('');
+      if (activeFolderId) $('manageScope').value = `folder:${activeFolderId}`;
+      $('manageModal').classList.remove('hidden');
+      await describeSelection();
+    } catch (err) {
+      toast(`불러오기 실패: ${err.message || err}`);
+    }
+  });
+  $('btnCloseManage').addEventListener('click', () => $('manageModal').classList.add('hidden'));
+  $('manageScope').addEventListener('change', () => withManageLock(describeSelection));
+
+  // ZIP (사진은 이미 압축돼 있어 그대로 담음)
+  const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+    for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+    return n >>> 0;
+  });
+
+  async function makeZipWriter() {
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    const header = (values) => {
+      const view = new DataView(new ArrayBuffer(values.reduce((n, [size]) => n + size, 0)));
+      let at = 0;
+      for (const [size, value] of values) {
+        if (size === 2) view.setUint16(at, value, true);
+        else view.setUint32(at, value, true);
+        at += size;
+      }
+      return new Uint8Array(view.buffer);
+    };
+    return {
+      async add(name, blob) {
+        let crc = 0xffffffff;
+        for (const byte of new Uint8Array(await blob.arrayBuffer())) crc = CRC_TABLE[(crc ^ byte) & 255] ^ (crc >>> 8);
+        crc = (crc ^ 0xffffffff) >>> 0;
+        const bytes = new TextEncoder().encode(name);
+        // 0x0800: 파일 이름은 UTF-8, 33: 1980-01-01
+        const common = [[2, 20], [2, 0x0800], [2, 0], [2, 0], [2, 33], [4, crc], [4, blob.size], [4, blob.size], [2, bytes.length], [2, 0]];
+        const local = header([[4, 0x04034b50], ...common]);
+        parts.push(local, bytes, blob);
+        central.push(header([[4, 0x02014b50], [2, 20], ...common, [2, 0], [2, 0], [2, 0], [4, 0], [4, offset]]), bytes);
+        offset += local.length + bytes.length + blob.size;
+      },
+      finish() {
+        const size = central.reduce((n, p) => n + p.length, 0);
+        const count = central.length / 2;
+        const end = header([[4, 0x06054b50], [2, 0], [2, 0], [2, count], [2, count], [4, size], [4, offset], [2, 0]]);
+        return new Blob([...parts, ...central, end], { type: 'application/zip' });
+      }
+    };
+  }
+
+  const safeName = (text) => String(text || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+|[. ]+$/g, '').trim().slice(0, 60) || '이름없음';
+  const csvCell = (value) => {
+    const text = String(value ?? '');
+    return `"${(/^[=+\-@\t\r]/.test(text) ? "'" + text : text).replace(/"/g, '""')}"`;
+  };
+
+  function saveBlob(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+
+  $('btnZip').addEventListener('click', () => withManageLock(async () => {
+    const { rows } = await selection();
+    if (!rows.length) return ($('manageInfo').textContent = '받을 자료가 없습니다.');
+    const zip = await makeZipWriter();
+    const used = new Set();
+    const lines = [['폴더', '제목', '태그', '원본 주소', '파일'].map(csvCell).join(',')];
+    let failed = 0;
+    for (const [i, row] of rows.entries()) {
+      $('manageInfo').textContent = `받는 중 ${i + 1} / ${rows.length}`;
+      const dir = safeName(folderName(row.folder_id));
+      let file = '';
+      if (row.path) {
+        const { data, error } = await sb.storage.from(BUCKET).download(row.path);
+        if (error || !data) {
+          failed++;
+          file = '(받기 실패)';
+        } else {
+          const ext = row.path.split('.').pop();
+          const base = `${dir}/${safeName(row.title)}`;
+          file = `${base}.${ext}`;
+          for (let n = 2; used.has(file.toLowerCase()); n++) file = `${base} (${n}).${ext}`;
+          used.add(file.toLowerCase());
+          await zip.add(file, data);
+        }
+      }
+      lines.push([dir, row.title, (row.tags || []).join(' '), row.source_url, file].map(csvCell).join(','));
+    }
+    await zip.add('목록.csv', new Blob(['\ufeff' + lines.join('\r\n')]));
+    saveBlob(zip.finish(), `mosaic_${new Date().toLocaleDateString('sv')}.zip`);
+    $('manageInfo').textContent = failed
+      ? `${failed}개를 받지 못했습니다. 목록.csv에서 확인하고, 삭제 전에 다시 받으세요.`
+      : `${rows.length}개를 ZIP으로 만들었습니다. 파일이 열리는지 확인한 뒤 삭제하세요.`;
+  }));
+
+  $('btnBulkDelete').addEventListener('click', () => withManageLock(async () => {
+    const { type, value, rows } = await selection();
+    if (type !== 'folder' && type !== 'tag') return;
+    const folder = type === 'folder' ? folders.find((f) => f.id === value) : null;
+    const what = folder ? `'${folder.name}' 폴더와 안의 자료` : `태그 '${value}'가 붙은 자료(모든 폴더)`;
+    if (!confirm(`${what} ${rows.length}개를 삭제할까요?`)) return;
+
+    const deleted = [];
+    let folderDeleted = false;
+    const at = Date.now() + Math.random();
+    let problem = null;
+    for (const part of chunks(rows)) {
+      const { error } = await sb.from('items').delete().in('id', part.map((r) => r.id));
+      if (error) { problem = error; break; }
+      deleted.push(...part);
+    }
+    if (folder && !problem) {
+      const { error } = await sb.from('folders').delete().eq('id', folder.id);
+      if (error) problem = error;
+      else folderDeleted = true;
+    }
+    if (deleted.length || folderDeleted) {
+      const paths = [...new Set(deleted.flatMap((r) => [r.path, r.thumb_path]).filter(Boolean))];
+      if (paths.length) writeTrash([...readTrash(), { at, paths }]);
+      pushUndo('삭제', async () => {
+        if (folderDeleted) must(await sb.from('folders').upsert(folder));
+        if (folderDeleted && !folders.some((f) => f.id === folder.id)) folders.push(folder);
+        for (const part of chunks(deleted)) must(await sb.from('items').upsert(part));
+        writeTrash(readTrash().filter((t) => t.at !== at));
+      });
+    }
+    if (folderDeleted) {
+      folders = folders.filter((f) => f.id !== folder.id);
+      if (activeFolderId === folder.id) activeFolderId = null;
+      renderFolderTabs();
+    }
+    await resetAndLoadItems();
+    if (problem) throw problem;
+    $('manageModal').classList.add('hidden');
+    toast(`${deleted.length}개 삭제됨 · Ctrl+Z로 취소`);
+  }));
 
   // Search
   let searchTimer = null;
@@ -780,6 +1058,8 @@
     $('detailTitle').value = item.title || '';
     $('detailSourceUrl').value = item.source_url || '';
     $('detailTags').value = (item.tags || []).join(' ');
+    $('tagSuggest').innerHTML = '';
+    loadTags().catch(() => {});
     const sel = $('detailFolder');
     sel.innerHTML = `<option value="">전체 / 미분류</option>` +
       folders.map((f) => `<option value="${f.id}" ${item.folder_id === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('');
@@ -809,9 +1089,15 @@
 
   $('detailTags').addEventListener('change', async () => {
     if (!activeDetailItem) return;
-    const tags = [...new Set(words($('detailTags').value))];
+    // 대소문자만 다른 태그는 기존 표기를 사용
+    const existing = new Map([...knownTags.keys()].map((t) => [t.toLowerCase(), t]));
+    const typed = words($('detailTags').value).map((t) => existing.get(t.toLowerCase()) || t.normalize('NFC'));
+    const tags = [...new Set(typed)];
     $('detailTags').value = tags.join(' ');
-    if (await changeItem(activeDetailItem, 'tags', tags, '태그 변경')) toast('태그 저장됨');
+    if (await changeItem(activeDetailItem, 'tags', tags, '태그 변경')) {
+      toast('태그 저장됨');
+      loadTags().catch(() => {});
+    }
   });
 
   $('detailFolder').addEventListener('change', async () => {
