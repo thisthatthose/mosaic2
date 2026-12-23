@@ -49,6 +49,7 @@
     await resetAndLoadItems();
     subscribeRealtime();
     setupInfiniteScroll();
+    purgeTrash().catch((err) => console.warn(err));
   }
 
   // Auth
@@ -95,6 +96,75 @@
     if (open) $('morePopover').classList.remove('hidden');
   });
   document.addEventListener('click', closePopovers);
+
+  // 취소하기 (Ctrl+Z)
+  const undoStack = [];
+  let undoing = false;
+
+  function pushUndo(label, run) {
+    undoStack.push({ label, run });
+    if (undoStack.length > 50) undoStack.shift();
+  }
+
+  const must = ({ data, error }) => {
+    if (error) throw error;
+    return data;
+  };
+
+  async function undo() {
+    if (!user || undoing) return;
+    const action = undoStack.pop();
+    if (!action) return toast('취소할 작업이 없습니다.');
+    undoing = true;
+    try {
+      await action.run();
+      $('detailModal').classList.add('hidden');
+      renderFolderTabs();
+      await resetAndLoadItems();
+      toast(`${action.label} 취소됨`);
+    } catch (err) {
+      console.error(err);
+      undoStack.push(action);
+      toast(`취소 실패: ${err.message || err}`);
+    } finally {
+      undoing = false;
+    }
+  }
+
+  $('menuUndo').addEventListener('click', () => { closePopovers(); undo(); });
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.code !== 'KeyZ') return;
+    if (e.target.closest?.('input, textarea, select')) return; // 입력 중에는 글자 되돌리기
+    e.preventDefault();
+    if (!e.repeat) undo();
+  });
+
+  // 삭제한 이미지 파일은 취소할 수 있도록 하루 동안 남겨 둔 뒤 정리
+  const TRASH_TTL = 24 * 60 * 60 * 1000;
+  const trashKey = () => `mosaic_trash_${user.id}`;
+  function readTrash() {
+    try { return JSON.parse(localStorage.getItem(trashKey())) || []; } catch { return []; }
+  }
+  function writeTrash(list) {
+    try { localStorage.setItem(trashKey(), JSON.stringify(list)); } catch {}
+  }
+
+  async function purgeTrash() {
+    const due = readTrash().filter((t) => Date.now() - t.at > TRASH_TTL);
+    for (const entry of due) {
+      let failed = false;
+      for (const path of entry.paths) {
+        // 다시 저장했거나 복구한 항목이 쓰는 파일은 지우지 않음
+        const results = await Promise.all(['path', 'thumb_path'].map((column) =>
+          sb.from('items').select('id').eq(column, path).limit(1)));
+        if (results.some((r) => r.error)) { failed = true; continue; }
+        if (results.some((r) => r.data.length)) continue;
+        const { error } = await sb.storage.from(BUCKET).remove([path]);
+        if (error) failed = true;
+      }
+      if (!failed) writeTrash(readTrash().filter((t) => t.at !== entry.at));
+    }
+  }
 
   // Folders
   async function loadFolders() {
@@ -158,8 +228,15 @@
     const cur = folders.find((f) => f.id === activeFolderId);
     const name = prompt('새 폴더 이름', cur?.name || '');
     if (!name?.trim()) return;
-    const { error } = await sb.from('folders').update({ name: name.trim() }).eq('id', activeFolderId);
+    const id = activeFolderId;
+    const oldName = cur.name;
+    const { error } = await sb.from('folders').update({ name: name.trim() }).eq('id', id);
     if (!error) {
+      pushUndo('폴더 이름 변경', async () => {
+        must(await sb.from('folders').update({ name: oldName }).eq('id', id));
+        const f = folders.find((x) => x.id === id);
+        if (f) f.name = oldName;
+      });
       cur.name = name.trim();
       renderFolderTabs();
       toast('폴더 이름 변경됨');
@@ -170,8 +247,21 @@
     closePopovers();
     if (!activeFolderId) return toast('전체 탭은 삭제할 수 없습니다.');
     if (!confirm('이 폴더를 삭제할까요? 안의 자료는 전체 보관함에 남습니다.')) return;
-    const { error } = await sb.from('folders').delete().eq('id', activeFolderId);
+    const id = activeFolderId;
+    const folder = folders.find((f) => f.id === id);
+    const members = await sb.from('items').select('id').eq('folder_id', id);
+    if (members.error) return toast(`삭제 실패: ${members.error.message}`);
+    const { error } = await sb.from('folders').delete().eq('id', id);
     if (!error) {
+      pushUndo('폴더 삭제', async () => {
+        must(await sb.from('folders').upsert(folder));
+        const ids = members.data.map((m) => m.id);
+        for (let i = 0; i < ids.length; i += 100) {
+          must(await sb.from('items').update({ folder_id: id }).in('id', ids.slice(i, i + 100)));
+        }
+        if (!folders.some((f) => f.id === id)) folders.push(folder);
+        folders.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+      });
       folders = folders.filter((f) => f.id !== activeFolderId);
       await selectFolder(null);
       toast('폴더 삭제됨');
@@ -284,6 +374,8 @@
     if (!item._temp) card.appendChild(createOverlay(item));
 
     card.onclick = () => { if (!item._temp) openDetail(item); };
+    // 복구와 실시간 알림이 겹쳐도 같은 카드는 하나만
+    grid.querySelector(`.card[data-id="${item.id}"]`)?.remove();
     if (prepend) grid.prepend(card);
     else grid.appendChild(card);
     return card;
@@ -303,7 +395,9 @@
     ov.className = 'card-overlay';
     const top = document.createElement('div');
     top.className = 'card-overlay-top';
-    top.append(chip('이동', quickMoveItem), chip('삭제', deleteItem));
+    const delBtn = chip('삭제', deleteItem);
+    delBtn.classList.add('delete');
+    top.append(chip('분류', quickMoveItem), delBtn);
     ov.appendChild(top);
     if (item.kind === 'image') {
       const bot = document.createElement('div');
@@ -318,37 +412,55 @@
   }
 
   async function deleteItem(target) {
-    if (!confirm('삭제할까요?')) return;
-    const { error } = await sb.from('items').delete().eq('id', target.id);
+    const row = Object.fromEntries(Object.entries(target).filter(([k]) => !k.startsWith('_')));
+    const { error } = await sb.from('items').delete().eq('id', row.id);
     if (error) return toast(`삭제 실패: ${error.message}`);
-    if (target.path) {
-      const paths = [target.path];
-      if (target.thumb_path && target.thumb_path !== target.path) paths.push(target.thumb_path);
-      await sb.storage.from(BUCKET).remove(paths);
-    }
-    document.querySelector(`.card[data-id="${target.id}"]`)?.remove();
-    items = items.filter((i) => i.id !== target.id);
+
+    const paths = [...new Set([row.path, row.thumb_path].filter(Boolean))];
+    const at = Date.now() + Math.random();
+    if (paths.length) writeTrash([...readTrash(), { at, paths }]);
+    pushUndo('삭제', async () => {
+      const folder_id = folders.some((f) => f.id === row.folder_id) ? row.folder_id : null;
+      must(await sb.from('items').insert({ ...row, folder_id }));
+      writeTrash(readTrash().filter((t) => t.at !== at));
+    });
+
+    document.querySelector(`.card[data-id="${row.id}"]`)?.remove();
+    items = items.filter((i) => i.id !== row.id);
     offset = Math.max(0, offset - 1);
     $('emptyState').classList.toggle('hidden', $('masonryGrid').children.length > 0);
     $('detailModal').classList.add('hidden');
-    toast('삭제됨');
+    toast('삭제됨 · Ctrl+Z로 취소');
+  }
+
+  // 항목의 값 하나를 바꾸고 취소할 수 있게 기록
+  async function changeItem(item, field, value, label) {
+    const id = item.id;
+    const previous = item[field] ?? null;
+    if (previous === value) return false;
+    const { error } = await sb.from('items').update({ [field]: value }).eq('id', id);
+    if (error) { toast(`저장 실패: ${error.message}`); return false; }
+    item[field] = value;
+    pushUndo(label, async () => {
+      must(await sb.from('items').update({ [field]: previous }).eq('id', id));
+      item[field] = previous;
+    });
+    return true;
   }
 
   async function quickMoveItem(item) {
     if (!folders.length) return toast('먼저 폴더를 만들어 주세요.');
     const list = folders.map((f, i) => `${i + 1}. ${f.name}`).join('\n');
-    const pick = prompt(`이동할 폴더 번호 입력 (0 = 전체/미분류)\n${list}`);
+    const pick = prompt(`분류할 폴더 번호 입력 (0 = 전체/미분류)\n${list}`);
     if (pick === null) return;
     const idx = Number(pick.trim());
     const folder_id = idx === 0 ? null : folders[idx - 1]?.id;
     if (idx !== 0 && !folder_id) return;
-    const { error } = await sb.from('items').update({ folder_id }).eq('id', item.id);
-    if (!error) {
-      item.folder_id = folder_id;
+    if (await changeItem(item, 'folder_id', folder_id, '분류')) {
       if (activeFolderId && folder_id !== activeFolderId) {
         document.querySelector(`.card[data-id="${item.id}"]`)?.remove();
       }
-      toast('폴더 이동됨');
+      toast('분류됨');
     }
   }
 
@@ -577,16 +689,14 @@
   $('detailTitle').addEventListener('change', async () => {
     if (!activeDetailItem) return;
     const title = $('detailTitle').value.trim() || null;
-    await sb.from('items').update({ title }).eq('id', activeDetailItem.id);
-    activeDetailItem.title = title;
-    toast('제목 저장됨');
+    // 제목 열은 비울 수 없으므로 빈 문자열로 저장
+    if (await changeItem(activeDetailItem, 'title', title || '', '제목 변경')) toast('제목 저장됨');
   });
 
   $('detailSourceUrl').addEventListener('change', async () => {
     if (!activeDetailItem) return;
     const source_url = $('detailSourceUrl').value.trim() || null;
-    await sb.from('items').update({ source_url }).eq('id', activeDetailItem.id);
-    activeDetailItem.source_url = source_url;
+    if (!(await changeItem(activeDetailItem, 'source_url', source_url, '링크 변경'))) return;
     const openA = $('detailOpenLink');
     if (source_url) { openA.href = source_url; openA.classList.remove('hidden'); }
     else openA.classList.add('hidden');
@@ -596,16 +706,15 @@
   $('detailFolder').addEventListener('change', async () => {
     if (!activeDetailItem) return;
     const folder_id = $('detailFolder').value || null;
-    await sb.from('items').update({ folder_id }).eq('id', activeDetailItem.id);
-    activeDetailItem.folder_id = folder_id;
+    if (!(await changeItem(activeDetailItem, 'folder_id', folder_id, '분류'))) return;
     if (activeFolderId && folder_id !== activeFolderId) {
       document.querySelector(`.card[data-id="${activeDetailItem.id}"]`)?.remove();
     }
-    toast('폴더 이동됨');
+    toast('분류됨');
   });
 
   $('btnDeleteItem').addEventListener('click', () => {
-    if (activeDetailItem) deleteItem(activeDetailItem);
+    if (activeDetailItem && confirm('삭제할까요?')) deleteItem(activeDetailItem);
   });
 
   $('btnCloseDetail').addEventListener('click', () => $('detailModal').classList.add('hidden'));

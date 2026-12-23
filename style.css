@@ -212,7 +212,7 @@ button, label.btn-primary, label.btn-secondary {
 @media (max-width: 680px) {
   .floating-header-wrap { padding: 10px 12px 4px; }
   .floating-bar { padding: 6px 10px 6px 14px; }
-  .folder-pills, .pill-add, .add-wrap, .more-wrap { display: none; }
+  .folder-pills, .pill-add, .add-wrap { display: none; }
   .search-box input { width: 130px; }
   .stage { padding: 14px 12px 104px; }
   .masonry { column-count: 2; column-gap: 12px; }
@@ -262,6 +262,7 @@ button, label.btn-primary, label.btn-secondary {
   font-weight: 500;
   text-decoration: none;
 }
+.overlay-chip.delete { background: rgba(220, 38, 38, 0.72); color: #fff; }
 .overlay-title {
   color: #fff;
   font-size: 0.76rem;
