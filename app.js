@@ -1,8 +1,9 @@
 (() => {
   const PAGE_SIZE = 28;
   const BUCKET = 'mosaic';
-  const LS_URL = 'mosaic_supabase_url';
-  const LS_KEY = 'mosaic_supabase_key';
+  // publishable 키는 공개용. 자료 보호는 Supabase의 RLS 정책이 담당
+  const SB_URL = 'https://hyzwqnlwdrvvmtbcudzv.supabase.co';
+  const SB_KEY = 'sb_publishable_6eboKTwSXE4GJKkBX5Bqvw_rR3ENDcW';
 
   let sb = null;
   let user = null;
@@ -31,22 +32,9 @@
     setTimeout(() => el.remove(), 2400);
   }
 
-  function initClient() {
-    const url = localStorage.getItem(LS_URL) || '';
-    const key = localStorage.getItem(LS_KEY) || '';
-    $('cfgUrl').value = url;
-    $('cfgKey').value = key;
-    if (!url || !key) {
-      $('configDetails').open = true;
-      return false;
-    }
-    sb = window.supabase.createClient(url, key);
-    return true;
-  }
-
   async function boot() {
     $('authView').classList.remove('hidden');
-    if (!initClient()) return;
+    sb = window.supabase.createClient(SB_URL, SB_KEY);
     const { data } = await sb.auth.getSession();
     if (data?.session?.user) {
       user = data.session.user;
@@ -64,19 +52,8 @@
   }
 
   // Auth
-  $('btnSaveConfig').addEventListener('click', () => {
-    const u = $('cfgUrl').value.trim();
-    const k = $('cfgKey').value.trim();
-    if (!u || !k) return ($('authMsg').textContent = 'URL과 anon 키를 입력하세요.');
-    localStorage.setItem(LS_URL, u);
-    localStorage.setItem(LS_KEY, k);
-    initClient();
-    $('authMsg').textContent = '연결 정보 저장 완료.';
-  });
-
   $('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!sb) return ($('authMsg').textContent = '먼저 클라우드 연결 설정을 저장하세요.');
     const { data, error } = await sb.auth.signInWithPassword({
       email: $('authEmail').value.trim(),
       password: $('authPassword').value
@@ -87,7 +64,6 @@
   });
 
   $('btnSignUp').addEventListener('click', async () => {
-    if (!sb) return ($('authMsg').textContent = '먼저 클라우드 연결 설정을 저장하세요.');
     const { error } = await sb.auth.signUp({
       email: $('authEmail').value.trim(),
       password: $('authPassword').value
